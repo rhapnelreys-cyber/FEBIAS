@@ -88,11 +88,9 @@ function getApiKey_() {
 
 function menuShowApiKey() {
   const key = getApiKey_();
-  const html = '<div style="font-family:Arial;font-size:13px">' +
-    '<p>Paste this into the <b>API_KEY</b> setting of the Render web service:</p>' +
-    '<input style="width:100%;padding:8px;font-family:monospace" readonly value="' + key + '" onclick="this.select()">' +
-    '<p style="color:#777">Keep it private. Anyone with this key and the Apps Script link can read and write records.</p></div>';
-  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(520).setHeight(170), 'API key for Render');
+  SpreadsheetApp.getUi().alert('API key for Render',
+    'Copy this key and paste it into the API_KEY setting of the Render web service:\n\n' + key +
+    '\n\nKeep it private.', SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
 function menuResetApiKey() {

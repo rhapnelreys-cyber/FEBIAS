@@ -1,17 +1,18 @@
 /**
- * Finance Asset Register — Purchase Recorder (Google Apps Script web app)
+ * FEBIAS Finance Asset Register — Purchase Recorder (Google Apps Script backend)
  *
- * Sheet layout (Sheet1):
+ * One tab per year ("2025", "2026", …), each with the same columns:
  * A Record ID | B Date Purchased | C Store Name | D Check # | E Sales Invoice # | F OR # |
  * G Description | H Quantity | I Amount | J Destination | K Remarks | L Spread Sheet | M CR #1 | N CR #2
  *
- * "Close Year" moves every record of that year into its own tab (e.g. "2026"),
- * adds a total row, locks the tab, and blocks any new entries dated in that year.
+ * - A record goes into the tab for the year of its Date Purchased (the tab is created automatically).
+ * - The current year's tab is always created when the app opens.
+ * - "Closed for the Year" adds a TOTAL row to that year's tab, locks it, and blocks new/edited records for that year.
  */
 
 const CONFIG = {
   SPREADSHEET_ID: '1SjLjVz8w5LzCPGTesLE44c96DNd-n_-jVvt8iQeZCm4',
-  MAIN_SHEET: 'Sheet1',
+  LEGACY_SHEET: 'Sheet1',
   SETTINGS_SHEET: '_YearStatus',
   ID_PREFIX: 'FA',
   HEADERS: ['Record ID', 'Date Purchased', 'Store Name', 'Check #', 'Sales Invoice #', 'OR #',
@@ -20,12 +21,16 @@ const CONFIG = {
   DATE_FORMAT: 'MM-dd-yyyy',
   AMOUNT_FORMAT: '"₱"#,##0.00',
   // column index (0-based) -> number format for each data row
-  ROW_FORMATS: ['@', 'MM-dd-yyyy', '@', '@', '@', '@', '@', '0', '"₱"#,##0.00', '@', '@', '@', '@', '@']
+  ROW_FORMATS: ['@', 'MM-dd-yyyy', '@', '@', '@', '@', '@', '0', '"₱"#,##0.00', '@', '@', '@', '@', '@'],
+  COL_WIDTHS: [110, 110, 200, 120, 130, 100, 300, 75, 120, 200, 160, 140, 90, 90],
+  HEADER_BG: '#22523c',
+  TOTAL_BG: '#eaf5f1'
 };
 
 const COL = { ID: 0, DATE: 1, STORE: 2, CHECK: 3, SI: 4, OR: 5, DESC: 6, QTY: 7, AMOUNT: 8,
               DEST: 9, REMARKS: 10, SPREAD: 11, CR1: 12, CR2: 13 };
 const NCOLS = CONFIG.HEADERS.length;
+const ID_RE = /^[A-Z]+-\d{4}-\d+$/;
 
 /* ───────────────────────── Web app entry points ───────────────────────── */
 
@@ -86,6 +91,19 @@ function getApiKey_() {
   return key;
 }
 
+/* ───────────────────────── Spreadsheet menu ───────────────────────── */
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Purchase App')
+    .addItem('Show web app link', 'menuShowLink')
+    .addItem('Show API key for Render', 'menuShowApiKey')
+    .addItem('Reset API key', 'menuResetApiKey')
+    .addSeparator()
+    .addItem('Create this year\'s tab', 'menuSetup')
+    .addItem('Reopen a closed year…', 'menuReopenYear')
+    .addToUi();
+}
+
 function menuShowApiKey() {
   const key = getApiKey_();
   SpreadsheetApp.getUi().alert('API key for Render',
@@ -100,36 +118,91 @@ function menuResetApiKey() {
   menuShowApiKey();
 }
 
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Purchase App')
-    .addItem('Show web app link', 'menuShowLink')
-    .addItem('Show API key for Render', 'menuShowApiKey')
-    .addItem('Reset API key', 'menuResetApiKey')
-    .addSeparator()
-    .addItem('Reopen a closed year…', 'menuReopenYear')
-    .addToUi();
+function menuShowLink() {
+  const url = ScriptApp.getService().getUrl();
+  SpreadsheetApp.getUi().alert('Purchase App', url ? 'Web app link:\n\n' + url
+    : 'The web app is not deployed yet. Use Deploy → New deployment → Web app in the Apps Script editor.',
+    SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function menuSetup() {
+  withLock_(() => ensureSetup_());
+  SpreadsheetApp.getUi().alert('The ' + currentYear_() + ' tab is ready.');
+}
+
+function menuReopenYear() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('Reopen a closed year', 'Type the year to reopen (its tab is unlocked and its TOTAL row removed):', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  try {
+    const out = reopenYear_(res.getResponseText().trim());
+    ui.alert(out.year + ' reopened. Its records can be edited again.');
+  } catch (e) {
+    ui.alert('Could not reopen: ' + e.message);
+  }
 }
 
 /* ───────────────────────── Helpers ───────────────────────── */
 
-function ss_() { return SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID); }
+let SS_CACHE_ = null;
+function ss_() { return SS_CACHE_ || (SS_CACHE_ = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)); }
 function tz_() { return ss_().getSpreadsheetTimeZone() || 'Asia/Manila'; }
+function currentYear_() { return Number(Utilities.formatDate(new Date(), tz_(), 'yyyy')); }
+function isYearName_(name) { return /^\d{4}$/.test(String(name)); }
 
-function mainSheet_() {
+function formatYearSheet_(sh) {
+  sh.getRange(1, 1, 1, NCOLS).setValues([CONFIG.HEADERS])
+    .setFontWeight('bold').setBackground(CONFIG.HEADER_BG).setFontColor('#ffffff')
+    .setWrap(true).setVerticalAlignment('middle');
+  sh.setFrozenRows(1);
+  CONFIG.COL_WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  const rows = sh.getMaxRows() - 1;
+  if (rows > 0) {
+    sh.getRange(2, 1, rows, NCOLS)
+      .setNumberFormats(Array.from({ length: rows }, () => CONFIG.ROW_FORMATS.slice()))
+      .setVerticalAlignment('top').setWrap(true);
+  }
+}
+
+/** Gets the tab for a year; creates it (in year order, same layout) when create is true. */
+function yearSheet_(year, create) {
   const ss = ss_();
-  let sh = ss.getSheetByName(CONFIG.MAIN_SHEET);
-  if (!sh) {
-    sh = ss.getSheets().find(s => String(s.getRange(1, 1).getValue()).trim() === 'Record ID');
-  }
-  if (!sh) {
-    sh = ss.insertSheet(CONFIG.MAIN_SHEET, 0);
-  }
-  const head = sh.getRange(1, 1, 1, NCOLS).getValues()[0];
-  if (head.join('|') !== CONFIG.HEADERS.join('|')) {
-    sh.getRange(1, 1, 1, NCOLS).setValues([CONFIG.HEADERS]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-  }
+  const name = String(year);
+  let sh = ss.getSheetByName(name);
+  if (sh || !create) return sh;
+  const sheets = ss.getSheets();
+  let pos = -1, lastYearIdx = -1;
+  sheets.forEach((s, i) => {
+    if (!isYearName_(s.getName())) return;
+    lastYearIdx = i;
+    if (pos < 0 && Number(s.getName()) > Number(year)) pos = i;
+  });
+  if (pos < 0) pos = lastYearIdx + 1;
+  sh = ss.insertSheet(name, pos);
+  formatYearSheet_(sh);
   return sh;
+}
+
+/**
+ * Makes sure the current year's tab exists. The first time, an empty "Sheet1"
+ * with the same headers is renamed to the current year; records left in it are moved to their year tabs.
+ */
+function ensureSetup_() {
+  const ss = ss_();
+  const nowYear = currentYear_();
+  const legacy = ss.getSheetByName(CONFIG.LEGACY_SHEET);
+  if (legacy && String(legacy.getRange(1, 1).getValue()).trim() === 'Record ID') {
+    const last = legacy.getLastRow();
+    const rows = last >= 2 ? legacy.getRange(2, 1, last - 1, NCOLS).getValues().filter(r => ID_RE.test(String(r[COL.ID]))) : [];
+    if (!rows.length && !ss.getSheetByName(String(nowYear))) {
+      legacy.setName(String(nowYear));
+      formatYearSheet_(legacy);
+    } else if (rows.length) {
+      rows.forEach(r => appendRow_(yearSheet_(yearOf_(r[COL.DATE]) || nowYear, true), r));
+      ss.deleteSheet(legacy);
+    }
+  }
+  if (!isClosed_(nowYear)) yearSheet_(nowYear, true);
 }
 
 function statusSheet_() {
@@ -145,24 +218,27 @@ function statusSheet_() {
 }
 
 /** {2025: {status:'Closed', closedOn:'…', closedBy:'…', count, total, row}} */
+let STATUS_CACHE_ = null;
 function yearStatusMap_() {
+  if (STATUS_CACHE_) return STATUS_CACHE_;
   const sh = statusSheet_();
   const last = sh.getLastRow();
   const map = {};
-  if (last < 2) return map;
-  sh.getRange(2, 1, last - 1, CONFIG.STATUS_HEADERS.length).getValues().forEach((r, i) => {
-    const y = String(r[0]).trim();
-    if (!y) return;
-    map[y] = {
-      status: String(r[1] || 'Open'),
-      closedOn: r[2] instanceof Date ? Utilities.formatDate(r[2], tz_(), 'MMM d, yyyy h:mm a') : String(r[2] || ''),
-      closedBy: String(r[3] || ''),
-      count: Number(r[4]) || 0,
-      total: Number(r[5]) || 0,
-      row: i + 2
-    };
-  });
-  return map;
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, CONFIG.STATUS_HEADERS.length).getValues().forEach((r, i) => {
+      const y = String(r[0]).trim();
+      if (!y) return;
+      map[y] = {
+        status: String(r[1] || 'Open'),
+        closedOn: r[2] instanceof Date ? Utilities.formatDate(r[2], tz_(), 'MMM d, yyyy h:mm a') : String(r[2] || ''),
+        closedBy: String(r[3] || ''),
+        count: Number(r[4]) || 0,
+        total: Number(r[5]) || 0,
+        row: i + 2
+      };
+    });
+  }
+  return (STATUS_CACHE_ = map);
 }
 
 function isClosed_(year) {
@@ -172,8 +248,7 @@ function isClosed_(year) {
 
 function parseDate_(str) {
   if (!str) throw new Error('Date Purchased is required.');
-  const m = String(str).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) throw new Error('Invalid date: ' + str);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(str))) throw new Error('Invalid date: ' + str);
   return Utilities.parseDate(str + ' 12:00', tz_(), 'yyyy-MM-dd HH:mm');
 }
 
@@ -184,14 +259,14 @@ function yearOf_(d) {
 function clean_(v) { return v == null ? '' : String(v).trim(); }
 
 /** Converts a sheet row into a plain object that google.script.run can return (no Date objects). */
-function rowToObj_(r, rowNum) {
+function rowToObj_(r, rowNum, year) {
   const d = r[COL.DATE];
   return {
     row: rowNum,
     id: String(r[COL.ID]),
     date: d instanceof Date ? Utilities.formatDate(d, tz_(), 'yyyy-MM-dd') : String(d || ''),
     dateDisplay: d instanceof Date ? Utilities.formatDate(d, tz_(), CONFIG.DATE_FORMAT) : String(d || ''),
-    year: yearOf_(d),
+    year: year || yearOf_(d),
     store: String(r[COL.STORE]), check: String(r[COL.CHECK]), si: String(r[COL.SI]), or: String(r[COL.OR]),
     description: String(r[COL.DESC]), quantity: Number(r[COL.QTY]) || 0, amount: Number(r[COL.AMOUNT]) || 0,
     destination: String(r[COL.DEST]), remarks: String(r[COL.REMARKS]), spread: String(r[COL.SPREAD]),
@@ -199,19 +274,27 @@ function rowToObj_(r, rowNum) {
   };
 }
 
-function readMain_() {
-  const sh = mainSheet_();
-  const last = sh.getLastRow();
-  if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, NCOLS).getValues()
-    .map((r, i) => ({ r, rowNum: i + 2 }))
-    .filter(x => String(x.r[COL.ID]).trim() !== '' || x.r[COL.DATE] !== '');
+/** Every record row in every year tab: {r, rowNum, sheet, year, closed}. */
+function readAll_(includeClosed) {
+  const status = yearStatusMap_();
+  const out = [];
+  ss_().getSheets().forEach(sh => {
+    const name = sh.getName();
+    if (!isYearName_(name)) return;
+    const closed = !!status[name] && status[name].status === 'Closed';
+    if (closed && !includeClosed) return;
+    const last = sh.getLastRow();
+    if (last < 2) return;
+    sh.getRange(2, 1, last - 1, NCOLS).getValues().forEach((r, i) => {
+      if (ID_RE.test(String(r[COL.ID]))) out.push({ r: r, rowNum: i + 2, sheet: sh, year: Number(name), closed: closed });
+    });
+  });
+  return out;
 }
 
 function validate_(data) {
-  const d = parseDate_(data.date);
   const out = {
-    date: d,
+    date: parseDate_(data.date),
     store: clean_(data.store), check: clean_(data.check), si: clean_(data.si), or: clean_(data.or),
     description: clean_(data.description), destination: clean_(data.destination),
     remarks: clean_(data.remarks), spread: clean_(data.spread), cr1: clean_(data.cr1), cr2: clean_(data.cr2),
@@ -243,6 +326,14 @@ function formatRows_(range) {
        .setVerticalAlignment('top').setWrap(true);
 }
 
+function appendRow_(sh, row) {
+  const rowNum = Math.max(sh.getLastRow(), 1) + 1;
+  const range = sh.getRange(rowNum, 1, 1, NCOLS);
+  formatRows_(range);
+  range.setValues([row]);
+  return rowNum;
+}
+
 function nextId_(year, rows) {
   const prefix = CONFIG.ID_PREFIX + '-' + year + '-';
   let max = 0;
@@ -256,7 +347,7 @@ function nextId_(year, rows) {
 function findDuplicates_(v, rows, excludeId) {
   const hits = [];
   rows.forEach(x => {
-    const o = rowToObj_(x.r, x.rowNum);
+    const o = rowToObj_(x.r, x.rowNum, x.year);
     if (excludeId && o.id === excludeId) return;
     const sameStore = o.store.toLowerCase() === v.store.toLowerCase();
     if (v.si && o.si && o.si.toLowerCase() === v.si.toLowerCase() && sameStore) hits.push(o.id + ' (same Sales Invoice #)');
@@ -275,28 +366,29 @@ function withLock_(fn) {
 
 function getInitData() {
   assertUser_();
-  const rows = readMain_();
+  withLock_(() => ensureSetup_());
   const status = yearStatusMap_();
-  const records = rows.map(x => rowToObj_(x.r, x.rowNum));
-  const nowYear = Number(Utilities.formatDate(new Date(), tz_(), 'yyyy'));
+  const rows = readAll_(false);
+  const records = rows.map(x => rowToObj_(x.r, x.rowNum, x.year));
+  const nowYear = currentYear_();
 
   const years = {};
   const touch = y => { if (y && !years[y]) years[y] = { year: y, status: 'Open', count: 0, total: 0, closedOn: '', closedBy: '' }; };
-  touch(nowYear);
-  records.forEach(o => { touch(o.year); if (o.year) { years[o.year].count++; years[o.year].total += o.amount; } });
+  ss_().getSheets().forEach(sh => { if (isYearName_(sh.getName())) touch(Number(sh.getName())); });
+  if (!isClosed_(nowYear)) touch(nowYear);
+  records.forEach(o => { touch(o.year); years[o.year].count++; years[o.year].total += o.amount; });
   Object.keys(status).forEach(y => {
     const s = status[y];
+    if (s.status !== 'Closed') return;
     touch(Number(y));
-    if (s.status === 'Closed') Object.assign(years[Number(y)], { status: 'Closed', count: s.count, total: s.total, closedOn: s.closedOn, closedBy: s.closedBy });
+    Object.assign(years[Number(y)], { status: 'Closed', count: s.count, total: s.total, closedOn: s.closedOn, closedBy: s.closedBy });
   });
 
-  // Suggestions for Store / Destination from every sheet in this file
+  // Suggestions for Store / Destination from every year tab
   const stores = new Set(), dests = new Set();
-  records.forEach(o => { if (o.store) stores.add(o.store); if (o.destination) dests.add(o.destination); });
-  ss_().getSheets().forEach(sh => {
-    if (!/^\d{4}$/.test(sh.getName()) || sh.getLastRow() < 2) return;
-    sh.getRange(2, COL.STORE + 1, sh.getLastRow() - 1, 1).getValues().forEach(r => r[0] && r[0] !== 'TOTAL' && stores.add(String(r[0])));
-    sh.getRange(2, COL.DEST + 1, sh.getLastRow() - 1, 1).getValues().forEach(r => r[0] && dests.add(String(r[0])));
+  readAll_(true).forEach(x => {
+    if (x.r[COL.STORE]) stores.add(String(x.r[COL.STORE]));
+    if (x.r[COL.DEST]) dests.add(String(x.r[COL.DEST]));
   });
 
   return {
@@ -315,17 +407,13 @@ function submitRecord(data, force) {
     const v = validate_(data);
     const year = yearOf_(v.date);
     if (isClosed_(year)) throw new Error(year + ' is already closed. No more entries can be added for that year.');
-    const rows = readMain_();
+    const rows = readAll_(true);
     if (!force) {
       const dup = findDuplicates_(v, rows);
       if (dup.length) return { duplicate: true, matches: dup };
     }
-    const sh = mainSheet_();
     const id = nextId_(year, rows);
-    const rowNum = Math.max(sh.getLastRow(), 1) + 1;
-    const range = sh.getRange(rowNum, 1, 1, NCOLS);
-    formatRows_(range);
-    range.setValues([toRow_(id, v)]);
+    appendRow_(yearSheet_(year, true), toRow_(id, v));
     return { ok: true, id: id };
   });
 }
@@ -334,19 +422,24 @@ function updateRecord(id, data, force) {
   assertUser_();
   return withLock_(() => {
     const v = validate_(data);
-    const rows = readMain_();
+    const rows = readAll_(true);
     const hit = rows.find(x => String(x.r[COL.ID]) === id);
-    if (!hit) throw new Error('Record ' + id + ' was not found (its year may already be closed).');
-    const oldYear = yearOf_(hit.r[COL.DATE]);
+    if (!hit) throw new Error('Record ' + id + ' was not found.');
     const newYear = yearOf_(v.date);
-    if (isClosed_(oldYear) || isClosed_(newYear)) throw new Error('That year is closed. Closed records can no longer be edited.');
+    if (hit.closed || isClosed_(newYear)) throw new Error('That year is closed. Closed records can no longer be edited.');
     if (!force) {
       const dup = findDuplicates_(v, rows, id);
       if (dup.length) return { duplicate: true, matches: dup };
     }
-    const range = mainSheet_().getRange(hit.rowNum, 1, 1, NCOLS);
-    formatRows_(range);
-    range.setValues([toRow_(id, v)]); // keeps the original Record ID
+    if (newYear === hit.year) {
+      const range = hit.sheet.getRange(hit.rowNum, 1, 1, NCOLS);
+      formatRows_(range);
+      range.setValues([toRow_(id, v)]); // keeps the original Record ID
+    } else {
+      // Date moved to another year: move the row to that year's tab (Record ID stays the same)
+      appendRow_(yearSheet_(newYear, true), toRow_(id, v));
+      hit.sheet.deleteRow(hit.rowNum);
+    }
     return { ok: true, id: id };
   });
 }
@@ -354,103 +447,56 @@ function updateRecord(id, data, force) {
 function deleteRecord(id) {
   assertUser_();
   return withLock_(() => {
-    const hit = readMain_().find(x => String(x.r[COL.ID]) === id);
+    const hit = readAll_(true).find(x => String(x.r[COL.ID]) === id);
     if (!hit) throw new Error('Record ' + id + ' was not found.');
-    if (isClosed_(yearOf_(hit.r[COL.DATE]))) throw new Error('That year is closed.');
-    mainSheet_().deleteRow(hit.rowNum);
+    if (hit.closed) throw new Error('That year is closed.');
+    hit.sheet.deleteRow(hit.rowNum);
     return { ok: true, id: id };
   });
 }
 
-/** Marks a year as done: archives its records into a locked tab named after the year. */
+/** Marks a year as done: adds a TOTAL row to its tab, locks the tab, and blocks changes for that year. */
 function closeYear(year) {
   assertUser_();
   year = Number(year);
   if (!year || year < 2000 || year > 2100) throw new Error('Invalid year.');
   return withLock_(() => {
     if (isClosed_(year)) throw new Error(year + ' is already closed.');
-    const ss = ss_();
-    const main = mainSheet_();
-    const all = readMain_();
-    const take = all.filter(x => yearOf_(x.r[COL.DATE]) === year)
-                    .sort((a, b) => a.r[COL.DATE] - b.r[COL.DATE] || String(a.r[COL.ID]).localeCompare(String(b.r[COL.ID])));
-    const keep = all.filter(x => yearOf_(x.r[COL.DATE]) !== year);
-    const total = take.reduce((s, x) => s + (Number(x.r[COL.AMOUNT]) || 0), 0);
+    const tab = yearSheet_(year, true);
+    const recs = readAll_(true).filter(x => x.year === year);
+    const total = recs.reduce((s, x) => s + (Number(x.r[COL.AMOUNT]) || 0), 0);
 
-    // 1) Write the year tab
-    let tab = ss.getSheetByName(String(year));
-    if (tab) {
-      tab.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(p => p.remove());
-      tab.clear();
-    } else {
-      tab = ss.insertSheet(String(year), ss.getSheets().length);
-    }
-    tab.getRange(1, 1, 1, NCOLS).setValues([CONFIG.HEADERS])
-       .setFontWeight('bold').setBackground('#22523c').setFontColor('#ffffff').setWrap(true);
-    tab.setFrozenRows(1);
-    if (take.length) {
-      const body = tab.getRange(2, 1, take.length, NCOLS);
-      formatRows_(body);
-      body.setValues(take.map(x => x.r));
-    }
-    const totalRow = take.length + 2;
+    // 1) TOTAL row right under the data
+    const last = Math.max(tab.getLastRow(), 1);
+    const totalRow = last + 1;
+    const totalRange = tab.getRange(totalRow, 1, 1, NCOLS);
+    totalRange.clearContent().setNumberFormat('@');
     tab.getRange(totalRow, COL.DESC + 1).setValue('TOTAL');
-    tab.getRange(totalRow, COL.QTY + 1).setFormula(take.length ? '=SUM(H2:H' + (totalRow - 1) + ')' : '0');
-    tab.getRange(totalRow, COL.AMOUNT + 1).setFormula(take.length ? '=SUM(I2:I' + (totalRow - 1) + ')' : '0')
-       .setNumberFormat(CONFIG.AMOUNT_FORMAT);
-    tab.getRange(totalRow, 1, 1, NCOLS).setFontWeight('bold').setBackground('#eaf5f1');
-    tab.getRange(totalRow + 2, 1).setValue('Closed on ' + Utilities.formatDate(new Date(), tz_(), 'MMM d, yyyy h:mm a') +
-                                           ' — records are locked.').setFontStyle('italic').setFontColor('#777777');
-    [110, 105, 200, 110, 120, 100, 300, 75, 120, 200, 160, 140, 90, 90].forEach((w, i) => tab.setColumnWidth(i + 1, w));
+    tab.getRange(totalRow, COL.QTY + 1).setNumberFormat('0').setFormula(last >= 2 ? '=SUM(H2:H' + last + ')' : '=0');
+    tab.getRange(totalRow, COL.AMOUNT + 1).setNumberFormat(CONFIG.AMOUNT_FORMAT).setFormula(last >= 2 ? '=SUM(I2:I' + last + ')' : '=0');
+    totalRange.setFontWeight('bold').setBackground(CONFIG.TOTAL_BG);
+    tab.getRange(totalRow + 2, 1).setNumberFormat('@')
+       .setValue('Closed on ' + Utilities.formatDate(new Date(), tz_(), 'MMM d, yyyy h:mm a') + ' — records are locked.')
+       .setFontStyle('italic').setFontColor('#777777').setWrap(false);
 
-    // 2) Lock it
+    // 2) Lock the tab
     const prot = tab.protect().setDescription('Closed year ' + year);
     const me = Session.getEffectiveUser();
     prot.addEditor(me);
     prot.removeEditors(prot.getEditors().filter(u => u.getEmail() !== me.getEmail()));
     if (prot.canDomainEdit()) prot.setDomainEdit(false);
+    tab.setTabColor('#9aa5a0');
 
-    // 3) Remove those rows from the working sheet (rewrite the rest)
-    const last = main.getLastRow();
-    if (last >= 2) main.getRange(2, 1, last - 1, NCOLS).clearContent();
-    if (keep.length) {
-      const r = main.getRange(2, 1, keep.length, NCOLS);
-      formatRows_(r);
-      r.setValues(keep.map(x => x.r));
-    }
-
-    // 4) Record status
+    // 3) Record status
     const st = statusSheet_();
     const map = yearStatusMap_();
     const by = Session.getActiveUser().getEmail() || me.getEmail();
-    const rowVals = [[String(year), 'Closed', new Date(), by, take.length, total]];
     const target = map[String(year)] ? map[String(year)].row : st.getLastRow() + 1;
-    st.getRange(target, 1, 1, CONFIG.STATUS_HEADERS.length).setValues(rowVals);
+    st.getRange(target, 1, 1, CONFIG.STATUS_HEADERS.length).setValues([[String(year), 'Closed', new Date(), by, recs.length, total]]);
+    STATUS_CACHE_ = null;
 
-    return { ok: true, year: year, count: take.length, total: total };
+    return { ok: true, year: year, count: recs.length, total: total };
   });
-}
-
-/* ───────────────────────── Spreadsheet menu (owner tools) ───────────────────────── */
-
-function menuShowLink() {
-  const url = ScriptApp.getService().getUrl();
-  const html = url
-    ? '<p style="font-family:Arial">Web app link:</p><p><a href="' + url + '" target="_blank" style="font-family:Arial">' + url + '</a></p>'
-    : '<p style="font-family:Arial">The web app is not deployed yet. Use Deploy → New deployment → Web app in the Apps Script editor.</p>';
-  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(520).setHeight(140), 'Purchase App');
-}
-
-function menuReopenYear() {
-  const ui = SpreadsheetApp.getUi();
-  const res = ui.prompt('Reopen a closed year', 'Type the year to reopen (its records go back to Sheet1 and can be edited again):', ui.ButtonSet.OK_CANCEL);
-  if (res.getSelectedButton() !== ui.Button.OK) return;
-  try {
-    const out = reopenYear_(res.getResponseText().trim());
-    ui.alert(out.year + ' reopened. ' + out.count + ' record(s) moved back to ' + CONFIG.MAIN_SHEET + '.');
-  } catch (e) {
-    ui.alert('Could not reopen: ' + e.message);
-  }
 }
 
 function reopenYear_(year) {
@@ -458,24 +504,23 @@ function reopenYear_(year) {
   return withLock_(() => {
     const map = yearStatusMap_();
     if (!map[String(year)] || map[String(year)].status !== 'Closed') throw new Error(year + ' is not closed.');
-    const ss = ss_();
-    const tab = ss.getSheetByName(String(year));
-    let rows = [];
-    if (tab && tab.getLastRow() >= 2) {
-      rows = tab.getRange(2, 1, tab.getLastRow() - 1, NCOLS).getValues()
-                .filter(r => /^[A-Z]+-\d{4}-\d+$/.test(String(r[COL.ID])));
-    }
-    if (rows.length) {
-      const main = mainSheet_();
-      const r = main.getRange(main.getLastRow() + 1, 1, rows.length, NCOLS);
-      formatRows_(r);
-      r.setValues(rows);
-    }
+    const tab = yearSheet_(year, false);
     if (tab) {
       tab.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(p => p.remove());
-      ss.deleteSheet(tab);
+      tab.setTabColor(null);
+      // Remove the TOTAL row and the "Closed on …" note (rows with no Record ID at the bottom)
+      const last = tab.getLastRow();
+      if (last >= 2) {
+        const vals = tab.getRange(2, 1, last - 1, NCOLS).getValues();
+        for (let i = vals.length - 1; i >= 0; i--) {
+          const isTotal = !String(vals[i][COL.ID]) && String(vals[i][COL.DESC]) === 'TOTAL';
+          const isNote = /^Closed on /.test(String(vals[i][COL.ID]));
+          if (isTotal || isNote) tab.deleteRow(i + 2);
+        }
+      }
     }
     statusSheet_().getRange(map[String(year)].row, 2, 1, 3).setValues([['Open', '', '']]);
-    return { year: year, count: rows.length };
+    STATUS_CACHE_ = null;
+    return { year: year };
   });
 }

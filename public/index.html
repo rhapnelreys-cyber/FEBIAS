@@ -449,7 +449,7 @@
     const year = Number($('closeYearSel').value); if (!year) return;
     const y = state.data.years.find(x => x.year === year) || { count: 0, total: 0 };
     const act = await modal(`<h3>Close ${year} for the year?</h3>
-      <p>All ${year} records will be moved to their own locked tab named <b>"${year}"</b> in the spreadsheet, with a total row.
+      <p>The <b>"${year}"</b> tab in the spreadsheet will get a TOTAL row and be locked.
          After this, no records dated ${year} can be added, edited or deleted from this app.</p>
       <div class="summary"><b>${y.count}</b> record${y.count === 1 ? '' : 's'} · Total <b>${peso(y.total)}</b></div>
       <p style="font-size:13px">Type <b>${year}</b> to confirm:</p>
@@ -459,7 +459,7 @@
     busy(true);
     try {
       const res = await call('closeYear', year);
-      toast(`${year} closed — ${res.count} record(s) moved to tab "${year}".`);
+      toast(`${year} closed — ${res.count} record(s) locked in tab "${year}".`);
       resetForm();
       await load(false);
     } catch (e) { busy(false); toast(e.message, 'err'); }

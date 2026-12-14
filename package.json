@@ -1,0 +1,16 @@
+{
+  "name": "febias-asset-recorder",
+  "version": "1.0.0",
+  "description": "FEBIAS College of Bible — Asset Purchase Recorder (Render front end for a Google Sheets / Apps Script backend)",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

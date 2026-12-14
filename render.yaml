@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: febias-asset-recorder
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: APPS_SCRIPT_URL
+        sync: false # Apps Script API deployment URL ending in /exec
+      - key: API_KEY
+        sync: false # Sheet menu: Purchase App → Show API key for Render
+      - key: APP_PASSWORD
+        sync: false # Password staff type to log in
+      - key: SESSION_SECRET
+        generateValue: true

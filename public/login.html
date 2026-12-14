@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · FEBIAS Asset Purchase Recorder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
+       font:15px/1.5 "DM Sans",system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#202020;
+       background:linear-gradient(135deg,#1b4331 0%,#22523c 50%,#317656 100%)}
+  .card{width:100%;max-width:380px;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+  .top{background:#22523c;padding:26px 24px 20px;text-align:center;border-bottom:4px solid #ddaa2c}
+  .top img{height:62px}
+  .top h1{color:#fff;font-size:18px;margin:12px 0 0;font-weight:700}
+  .top p{color:#f0d98f;margin:2px 0 0;font-size:12px;letter-spacing:.4px}
+  form{padding:24px}
+  label{display:block;font-size:12px;font-weight:700;color:#22523c;text-transform:uppercase;letter-spacing:.35px;margin-bottom:6px}
+  input{width:100%;padding:11px 12px;border:1px solid #cfd6dc;border-radius:8px;font:inherit}
+  input:focus{outline:none;border-color:#317656;box-shadow:0 0 0 3px rgba(49,118,86,.18)}
+  button{margin-top:16px;width:100%;padding:12px;border:0;border-radius:8px;background:#317656;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+  button:hover{background:#22523c}
+  .err{display:none;background:#fdecea;color:#b3261e;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:14px}
+  .foot{text-align:center;color:#69727d;font-size:12px;padding:0 24px 18px}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <img src="https://febias.edu.ph/wp-content/uploads/2024/07/febias-logo.png" alt="FEBIAS College of Bible" onerror="this.style.display='none'">
+      <h1>Asset Purchase Recorder</h1>
+      <p>FINANCE ASSET REGISTER · BUSINESS OFFICE</p>
+    </div>
+    <form method="post" action="/login">
+      <div class="err" id="err"></div>
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+      <button type="submit">Log in</button>
+    </form>
+    <div class="foot">FEBIAS College of Bible</div>
+  </div>
+<script>
+  const msg = { wrong: 'Wrong password. Please try again.', locked: 'Too many attempts. Try again in 15 minutes.',
+                config: 'The site password has not been set yet (APP_PASSWORD).' }[new URLSearchParams(location.search).get('error')];
+  if (msg) { const e = document.getElementById('err'); e.textContent = msg; e.style.display = 'block'; }
+</script>
+</body>
+</html>

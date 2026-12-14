@@ -212,31 +212,14 @@ function ensureSetup_() {
  * This runs once, and exact receipt / row matching makes a retry safe if interrupted.
  */
 function migrateImportedPurchaseRecords_() {
-  const props = PropertiesService.getDocumentProperties();
-  const marker = 'PURCHASE_RECORDS_IMPORT_V1';
-  if (props && props.getProperty(marker) === 'done') return;
-
   const ss = ss_();
-  const source = ss.getSheetByName('Purchase Records') || ss.getSheetByName('PurchaseRecords');
-  if (!source) return;
-
-  const values = source.getDataRange().getValues();
-  if (!values || values.length < 2) return;
+  const existing = readAll_(true);
+  let migrated = 0;
 
   const normalizeHeader = value => String(value == null ? '' : value)
     .toLowerCase().replace(/[^a-z0-9]/g, '');
-  const headers = values[0].map(normalizeHeader);
-  const col = name => {
-    const index = headers.indexOf(normalizeHeader(name));
-    if (index < 0) throw new Error('Purchase Records import is missing the "' + name + '" column.');
-    return index;
-  };
-  const C = {
-    date: col('Date Purchased'), store: col('Store Name'), check: col('Check #'),
-    si: col('Sales Invoice #'), or: col('OR #'), description: col('Description'),
-    quantity: col('Quantity'), amount: col('Amount'), destination: col('Destination'),
-    remarks: col('Remarks'), spread: col('Spread Sheet'), cr1: col('CR #1'), cr2: col('CR #2')
-  };
+
+  const expectedHeaders = CONFIG.HEADERS.map(normalizeHeader);
 
   const dateString = value => {
     if (value instanceof Date && !isNaN(value.getTime())) {
@@ -254,96 +237,97 @@ function migrateImportedPurchaseRecords_() {
   };
 
   const quantityValue = value => {
-    if (typeof value === 'number' && isFinite(value)) return Math.max(1, Math.round(value));
+    if (typeof value === 'number' && isFinite(value)) return Math.round(value);
     const nums = String(value == null ? '' : value).match(/\d+(?:\.\d+)?/g) || [];
-    const total = nums.reduce((sum, n) => sum + Number(n), 0);
-    return total > 0 ? Math.round(total) : 1;
+    return Math.round(nums.reduce((sum, n) => sum + Number(n), 0));
   };
 
   const amountValue = value => {
     if (typeof value === 'number' && isFinite(value)) return value;
     const raw = clean_(value);
     if (!raw) return 0;
+    // The source has one USD purchase. Never silently convert USD into PHP.
     if (raw.indexOf('$') >= 0 && raw.indexOf('₱') < 0 && !/PHP/i.test(raw)) return 0;
+
     return raw.split(/[;\n]/).reduce((sum, part) => {
-      const inParens = part.match(/\(([^()]*)\)/);
-      const parseFrom = inParens ? inParens[1] : part;
-      const nums = parseFrom.match(/\d[\d,]*(?:\.\d+)?/g) || [];
-      return sum + (nums.length ? Number(nums[nums.length - 1].replace(/,/g, '')) : 0);
+      const parenthesized = part.match(/\(([^()]*)\)/);
+      const parseNumbers = text => (text.match(/(?:₱|PHP|P)\s*[\d,]+(?:\.\d{1,2})?/gi) || [])
+        .map(token => {
+          const number = token.replace(/^[^0-9]*/, '').replace(/,/g, '');
+          return Number(number) || 0;
+        });
+
+      if (parenthesized) {
+        const before = parseNumbers(part.slice(0, part.indexOf('(')));
+        const total = parseNumbers(parenthesized[1]);
+        const base = before.length > 1 ? before.slice(0, -1).reduce((a, b) => a + b, 0) : 0;
+        return sum + base + (total.length ? total[total.length - 1] : 0);
+      }
+      return sum + parseNumbers(part).reduce((a, b) => a + b, 0);
     }, 0);
   };
 
-  const existing = readAll_(true);
-  let imported = 0;
-  let skipped = 0;
-  let validRows = 0;
+  ss.getSheets().forEach(sh => {
+    const yearName = sh.getName();
+    if (!isYearName_(yearName)) return;
 
-  for (let i = 1; i < values.length; i++) {
-    const row = values[i];
-    if (!row.some(cell => String(cell == null ? '' : cell).trim() !== '')) continue;
+    const header = sh.getRange(1, 1, 1, NCOLS).getValues()[0].map(normalizeHeader);
+    if (expectedHeaders.some((name, i) => header[i] !== name)) return;
 
-    const rawAmount = row[C.amount];
-    const rawAmountText = clean_(rawAmount);
-    const isUsd = rawAmountText.indexOf('$') >= 0 && rawAmountText.indexOf('₱') < 0 && !/PHP/i.test(rawAmountText);
-    const remarks = clean_(row[C.remarks]);
-    const data = {
-      date: dateString(row[C.date]),
-      store: clean_(row[C.store]),
-      check: clean_(row[C.check]),
-      si: clean_(row[C.si]),
-      or: clean_(row[C.or]),
-      description: clean_(row[C.description]),
-      quantity: quantityValue(row[C.quantity]),
-      amount: amountValue(rawAmount),
-      destination: clean_(row[C.destination]),
-      remarks: isUsd
-        ? [remarks, 'Source amount ' + rawAmountText + ' (USD); PHP equivalent was not provided, so no conversion was assumed.'].filter(Boolean).join('; ')
-        : remarks,
-      spread: clean_(row[C.spread]),
-      cr1: clean_(row[C.cr1]),
-      cr2: clean_(row[C.cr2])
-    };
-    if (!data.store || !data.description || !data.destination) continue;
+    const year = Number(yearName);
+    const last = sh.getLastRow();
+    if (last < 2) return;
 
-    const v = validate_(data);
-    const year = yearOf_(v.date);
-    const isoDate = Utilities.formatDate(v.date, tz_(), 'yyyy-MM-dd');
-    validRows++;
+    for (let rowNum = 2; rowNum <= last; rowNum++) {
+      const sourceRow = sh.getRange(rowNum, 1, 1, NCOLS).getValues()[0];
+      if (!sourceRow.some(cell => String(cell == null ? '' : cell).trim() !== '')) continue;
 
-    const duplicate = existing.some(x => {
-      const current = rowToObj_(x.r, x.rowNum, x.year);
-      const sameStore = clean_(current.store).toLowerCase() === v.store.toLowerCase();
-      if (!sameStore) return false;
-      if (v.si && current.si && clean_(current.si).toLowerCase() === v.si.toLowerCase()) return true;
-      if (v.or && current.or && clean_(current.or).toLowerCase() === v.or.toLowerCase()) return true;
-      if (v.check && current.check && clean_(current.check) === v.check && current.date === isoDate) return true;
-      return current.date === isoDate
-        && clean_(current.description).toLowerCase() === v.description.toLowerCase()
-        && Number(current.quantity) === Number(v.quantity)
-        && Math.abs(Number(current.amount) - Number(v.amount)) < 0.005
-        && clean_(current.destination).toLowerCase() === v.destination.toLowerCase();
-    });
+      const oldId = clean_(sourceRow[COL.ID]);
+      if (ID_RE.test(oldId)) continue;
 
-    if (duplicate) {
-      skipped++;
-      continue;
+      const rawAmount = sourceRow[COL.AMOUNT];
+      const rawAmountText = clean_(rawAmount);
+      const isUsd = rawAmountText.indexOf('$') >= 0
+        && rawAmountText.indexOf('₱') < 0 && !/PHP/i.test(rawAmountText);
+      const remarks = clean_(sourceRow[COL.REMARKS]);
+
+      const data = {
+        date: dateString(sourceRow[COL.DATE]),
+        store: clean_(sourceRow[COL.STORE]),
+        check: clean_(sourceRow[COL.CHECK]),
+        si: clean_(sourceRow[COL.SI]),
+        or: clean_(sourceRow[COL.OR]),
+        description: clean_(sourceRow[COL.DESC]),
+        quantity: quantityValue(sourceRow[COL.QTY]),
+        amount: amountValue(rawAmount),
+        destination: clean_(sourceRow[COL.DEST]),
+        remarks: isUsd
+          ? [remarks, 'Source amount ' + rawAmountText + ' (USD); PHP equivalent was not provided, so no conversion was assumed.'].filter(Boolean).join('; ')
+          : remarks,
+        spread: clean_(sourceRow[COL.SPREAD]),
+        cr1: clean_(sourceRow[COL.CR1]),
+        cr2: clean_(sourceRow[COL.CR2])
+      };
+
+      if (!data.store || !data.description || !data.destination) continue;
+      const v = validate_(data);
+      if (isClosed_(year)) throw new Error('Cannot normalize imported records because ' + year + ' is closed.');
+
+      const id = nextId_(year, existing);
+      const normalizedRow = toRow_(id, v);
+      const targetRange = sh.getRange(rowNum, 1, 1, NCOLS);
+      formatRows_(targetRange);
+      targetRange.setValues([normalizedRow]);
+
+      existing.push({ r: normalizedRow, rowNum: rowNum, sheet: sh, year: year, closed: false });
+      migrated++;
     }
-    if (isClosed_(year)) throw new Error('Cannot import ' + year + ' purchase records because that year is closed.');
+  });
 
-    const id = nextId_(year, existing);
-    const target = yearSheet_(year, true);
-    const savedRow = toRow_(id, v);
-    const rowNum = appendRow_(target, savedRow);
-    existing.push({ r: savedRow, rowNum: rowNum, sheet: target, year: year, closed: false });
-    imported++;
+  if (migrated) {
+    console.log('[migration] Normalized ' + migrated + ' existing purchase rows in the annual sheet(s).');
   }
-
-  if (validRows > 0 && imported + skipped === validRows) {
-    if (props) props.setProperty(marker, 'done');
-  }
-  console.log('[migration] Imported ' + imported + ' purchase records; skipped ' + skipped + ' existing records.');
 }
-
 function statusSheet_() {
   const ss = ss_();
   let sh = ss.getSheetByName(CONFIG.SETTINGS_SHEET);

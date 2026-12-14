@@ -319,7 +319,7 @@
     const q = $('search').value.trim().toLowerCase();
     let rows = d.records.filter(r => (!fy || String(r.year) === fy));
     if (q) rows = rows.filter(r => [r.id, r.store, r.description, r.si, r.or, r.check, r.cr1, r.cr2, r.destination, r.remarks, r.spread].join(' ').toLowerCase().includes(q));
-    rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id));
+    rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.id.localeCompare(b.id));
 
     const total = rows.reduce((s, r) => s + r.amount, 0);
     $('totals').innerHTML = `<b>${rows.length}</b> record${rows.length === 1 ? '' : 's'} · Total <b>${peso(total)}</b>`;

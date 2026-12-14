@@ -264,8 +264,85 @@ function migrateImportedPurchaseRecords_() {
     if (typeof value === 'number' && isFinite(value)) return value;
     const raw = clean_(value);
     if (!raw) return 0;
-    // Do not mistake a USD source value for Philippine pesos.
-    if (raw.indexOf('
+    if (raw.indexOf('$') >= 0 && raw.indexOf('₱') < 0 && !/PHP/i.test(raw)) return 0;
+    return raw.split(/[;\n]/).reduce((sum, part) => {
+      const inParens = part.match(/\(([^()]*)\)/);
+      const parseFrom = inParens ? inParens[1] : part;
+      const nums = parseFrom.match(/\d[\d,]*(?:\.\d+)?/g) || [];
+      return sum + (nums.length ? Number(nums[nums.length - 1].replace(/,/g, '')) : 0);
+    }, 0);
+  };
+
+  const existing = readAll_(true);
+  let imported = 0;
+  let skipped = 0;
+  let validRows = 0;
+
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    if (!row.some(cell => String(cell == null ? '' : cell).trim() !== '')) continue;
+
+    const rawAmount = row[C.amount];
+    const rawAmountText = clean_(rawAmount);
+    const isUsd = rawAmountText.indexOf('$') >= 0 && rawAmountText.indexOf('₱') < 0 && !/PHP/i.test(rawAmountText);
+    const remarks = clean_(row[C.remarks]);
+    const data = {
+      date: dateString(row[C.date]),
+      store: clean_(row[C.store]),
+      check: clean_(row[C.check]),
+      si: clean_(row[C.si]),
+      or: clean_(row[C.or]),
+      description: clean_(row[C.description]),
+      quantity: quantityValue(row[C.quantity]),
+      amount: amountValue(rawAmount),
+      destination: clean_(row[C.destination]),
+      remarks: isUsd
+        ? [remarks, 'Source amount ' + rawAmountText + ' (USD); PHP equivalent was not provided, so no conversion was assumed.'].filter(Boolean).join('; ')
+        : remarks,
+      spread: clean_(row[C.spread]),
+      cr1: clean_(row[C.cr1]),
+      cr2: clean_(row[C.cr2])
+    };
+    if (!data.store || !data.description || !data.destination) continue;
+
+    const v = validate_(data);
+    const year = yearOf_(v.date);
+    const isoDate = Utilities.formatDate(v.date, tz_(), 'yyyy-MM-dd');
+    validRows++;
+
+    const duplicate = existing.some(x => {
+      const current = rowToObj_(x.r, x.rowNum, x.year);
+      const sameStore = clean_(current.store).toLowerCase() === v.store.toLowerCase();
+      if (!sameStore) return false;
+      if (v.si && current.si && clean_(current.si).toLowerCase() === v.si.toLowerCase()) return true;
+      if (v.or && current.or && clean_(current.or).toLowerCase() === v.or.toLowerCase()) return true;
+      if (v.check && current.check && clean_(current.check) === v.check && current.date === isoDate) return true;
+      return current.date === isoDate
+        && clean_(current.description).toLowerCase() === v.description.toLowerCase()
+        && Number(current.quantity) === Number(v.quantity)
+        && Math.abs(Number(current.amount) - Number(v.amount)) < 0.005
+        && clean_(current.destination).toLowerCase() === v.destination.toLowerCase();
+    });
+
+    if (duplicate) {
+      skipped++;
+      continue;
+    }
+    if (isClosed_(year)) throw new Error('Cannot import ' + year + ' purchase records because that year is closed.');
+
+    const id = nextId_(year, existing);
+    const target = yearSheet_(year, true);
+    const savedRow = toRow_(id, v);
+    const rowNum = appendRow_(target, savedRow);
+    existing.push({ r: savedRow, rowNum: rowNum, sheet: target, year: year, closed: false });
+    imported++;
+  }
+
+  if (validRows > 0 && imported + skipped === validRows) {
+    if (props) props.setProperty(marker, 'done');
+  }
+  console.log('[migration] Imported ' + imported + ' purchase records; skipped ' + skipped + ' existing records.');
+}
 
 function statusSheet_() {
   const ss = ss_();

@@ -618,7 +618,20 @@ function closeYear(year) {
     st.getRange(target, 1, 1, CONFIG.STATUS_HEADERS.length).setValues([[String(year), 'Closed', new Date(), by, recs.length, total]]);
     STATUS_CACHE_ = null;
 
-    return { ok: true, year: year, count: recs.length, total: total };
+    // Prepare the next accounting year immediately after closing this one.
+    // Existing next-year tabs are preserved; closed next years are not reopened.
+    const nextYear = year + 1;
+    const nextYearCreated = !isClosed_(nextYear) && !ss_().getSheetByName(String(nextYear));
+    if (!isClosed_(nextYear)) yearSheet_(nextYear, true);
+
+    return {
+      ok: true,
+      year: year,
+      count: recs.length,
+      total: total,
+      nextYear: nextYear,
+      nextYearCreated: nextYearCreated
+    };
   });
 }
 

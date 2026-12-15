@@ -13,7 +13,7 @@ Browser ──► Render (Node/Express, password login) ──► Google Apps Sc
 
 ## Features
 
-- Form laid out like the paper sketch: Date Purchased, Store, Check #, Sales Invoice # / OR # (separate),
+- Form laid out like the paper sketch: Date Purchased, Store, Check #, Sales Invoice #,
   Description, Quantity, Amount, Destination, Remarks, Spread Sheet, CR #1, CR #2
 - Auto Record IDs (`FA-2026-0001`), receipt numbers kept as text (leading zeros preserved), amounts in ₱
 - Records table with search, year filter, edit and delete

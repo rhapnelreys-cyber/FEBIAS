@@ -2,8 +2,8 @@
  * FEBIAS Finance Asset Register — Purchase Recorder (Google Apps Script backend)
  *
  * One tab per year ("2025", "2026", …), each with the same columns:
- * A Record ID | B Date Purchased | C Store Name | D Check # | E Sales Invoice # | F OR # |
- * G Description | H Quantity | I Amount | J Destination | K Remarks | L Spread Sheet | M CR #1 | N CR #2
+ * A Record ID | B Date Purchased | C Store Name | D Check # | E Sales Invoice # |
+ * F Description | G Quantity | H Amount | I Destination | J Remarks | K Spread Sheet | L CR #1 | M CR #2
  *
  * - A record goes into the tab for the year of its Date Purchased (the tab is created automatically).
  * - The current year's tab is always created when the app opens.
@@ -15,20 +15,21 @@ const CONFIG = {
   LEGACY_SHEET: 'Sheet1',
   SETTINGS_SHEET: '_YearStatus',
   ID_PREFIX: 'FA',
-  HEADERS: ['Record ID', 'Date Purchased', 'Store Name', 'Check #', 'Sales Invoice #', 'OR #',
+  HEADERS: ['Record ID', 'Date Purchased', 'Store Name', 'Check #', 'Sales Invoice #',
             'Description', 'Quantity', 'Amount', 'Destination', 'Remarks', 'Spread Sheet', 'CR #1', 'CR #2'],
   STATUS_HEADERS: ['Year', 'Status', 'Closed On', 'Closed By', 'Records', 'Total Amount'],
   DATE_FORMAT: 'MM-dd-yyyy',
   AMOUNT_FORMAT: '"₱"#,##0.00',
   // column index (0-based) -> number format for each data row
-  ROW_FORMATS: ['@', 'MM-dd-yyyy', '@', '@', '@', '@', '@', '0', '"₱"#,##0.00', '@', '@', '@', '@', '@'],
-  COL_WIDTHS: [110, 110, 200, 120, 130, 100, 300, 75, 120, 200, 160, 140, 90, 90],
+  ROW_FORMATS: ['@', 'MM-dd-yyyy', '@', '@', '@', '@', '0', '"₱"#,##0.00', '@', '@', '@', '@', '@'],
+  COL_WIDTHS: [110, 110, 200, 120, 130, 300, 75, 120, 200, 160, 140, 90, 90],
   HEADER_BG: '#22523c',
   TOTAL_BG: '#eaf5f1'
 };
 
-const COL = { ID: 0, DATE: 1, STORE: 2, CHECK: 3, SI: 4, OR: 5, DESC: 6, QTY: 7, AMOUNT: 8,
-              DEST: 9, REMARKS: 10, SPREAD: 11, CR1: 12, CR2: 13 };
+const COL = { ID: 0, DATE: 1, STORE: 2, CHECK: 3, SI: 4, DESC: 5, QTY: 6, AMOUNT: 7,
+              DEST: 8, REMARKS: 9, SPREAD: 10, CR1: 11, CR2: 12 };
+const colLetter_ = i => String.fromCharCode(65 + i); // 0 -> A (fine for up to 26 columns)
 const NCOLS = CONFIG.HEADERS.length;
 const ID_RE = /^[A-Z]+-\d{4}-\d+$/;
 
@@ -296,7 +297,6 @@ function migrateImportedPurchaseRecords_() {
         store: clean_(sourceRow[COL.STORE]),
         check: clean_(sourceRow[COL.CHECK]),
         si: clean_(sourceRow[COL.SI]),
-        or: clean_(sourceRow[COL.OR]),
         description: clean_(sourceRow[COL.DESC]),
         quantity: quantityValue(sourceRow[COL.QTY]),
         amount: amountValue(rawAmount),
@@ -390,7 +390,7 @@ function rowToObj_(r, rowNum, year) {
     date: d instanceof Date ? Utilities.formatDate(d, tz_(), 'yyyy-MM-dd') : String(d || ''),
     dateDisplay: d instanceof Date ? Utilities.formatDate(d, tz_(), CONFIG.DATE_FORMAT) : String(d || ''),
     year: year || yearOf_(d),
-    store: String(r[COL.STORE]), check: String(r[COL.CHECK]), si: String(r[COL.SI]), or: String(r[COL.OR]),
+    store: String(r[COL.STORE]), check: String(r[COL.CHECK]), si: String(r[COL.SI]),
     description: String(r[COL.DESC]), quantity: Number(r[COL.QTY]) || 0, amount: Number(r[COL.AMOUNT]) || 0,
     destination: String(r[COL.DEST]), remarks: String(r[COL.REMARKS]), spread: String(r[COL.SPREAD]),
     cr1: String(r[COL.CR1]), cr2: String(r[COL.CR2])
@@ -418,7 +418,7 @@ function readAll_(includeClosed) {
 function validate_(data) {
   const out = {
     date: parseDate_(data.date),
-    store: clean_(data.store), check: clean_(data.check), si: clean_(data.si), or: clean_(data.or),
+    store: clean_(data.store), check: clean_(data.check), si: clean_(data.si),
     description: clean_(data.description), destination: clean_(data.destination),
     remarks: clean_(data.remarks), spread: clean_(data.spread), cr1: clean_(data.cr1), cr2: clean_(data.cr2),
     quantity: Number(data.quantity), amount: Number(data.amount)
@@ -436,7 +436,7 @@ function validate_(data) {
 function toRow_(id, v) {
   const r = new Array(NCOLS).fill('');
   r[COL.ID] = id; r[COL.DATE] = v.date; r[COL.STORE] = v.store; r[COL.CHECK] = v.check;
-  r[COL.SI] = v.si; r[COL.OR] = v.or; r[COL.DESC] = v.description; r[COL.QTY] = v.quantity;
+  r[COL.SI] = v.si; r[COL.DESC] = v.description; r[COL.QTY] = v.quantity;
   r[COL.AMOUNT] = v.amount; r[COL.DEST] = v.destination; r[COL.REMARKS] = v.remarks;
   r[COL.SPREAD] = v.spread; r[COL.CR1] = v.cr1; r[COL.CR2] = v.cr2;
   return r;
@@ -474,7 +474,6 @@ function findDuplicates_(v, rows, excludeId) {
     if (excludeId && o.id === excludeId) return;
     const sameStore = o.store.toLowerCase() === v.store.toLowerCase();
     if (v.si && o.si && o.si.toLowerCase() === v.si.toLowerCase() && sameStore) hits.push(o.id + ' (same Sales Invoice #)');
-    else if (v.or && o.or && o.or.toLowerCase() === v.or.toLowerCase() && sameStore) hits.push(o.id + ' (same OR #)');
   });
   return hits;
 }
@@ -595,8 +594,8 @@ function closeYear(year) {
     const totalRange = tab.getRange(totalRow, 1, 1, NCOLS);
     totalRange.clearContent().setNumberFormat('@');
     tab.getRange(totalRow, COL.DESC + 1).setValue('TOTAL');
-    tab.getRange(totalRow, COL.QTY + 1).setNumberFormat('0').setFormula(last >= 2 ? '=SUM(H2:H' + last + ')' : '=0');
-    tab.getRange(totalRow, COL.AMOUNT + 1).setNumberFormat(CONFIG.AMOUNT_FORMAT).setFormula(last >= 2 ? '=SUM(I2:I' + last + ')' : '=0');
+    tab.getRange(totalRow, COL.QTY + 1).setNumberFormat('0').setFormula(last >= 2 ? '=SUM(' + colLetter_(COL.QTY) + '2:' + colLetter_(COL.QTY) + last + ')' : '=0');
+    tab.getRange(totalRow, COL.AMOUNT + 1).setNumberFormat(CONFIG.AMOUNT_FORMAT).setFormula(last >= 2 ? '=SUM(' + colLetter_(COL.AMOUNT) + '2:' + colLetter_(COL.AMOUNT) + last + ')' : '=0');
     totalRange.setFontWeight('bold').setBackground(CONFIG.TOTAL_BG);
     tab.getRange(totalRow + 2, 1).setNumberFormat('@')
        .setValue('Closed on ' + Utilities.formatDate(new Date(), tz_(), 'MMM d, yyyy h:mm a') + ' — records are locked.')

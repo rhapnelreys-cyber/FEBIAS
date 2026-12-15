@@ -154,11 +154,8 @@
           <input id="check" name="check" placeholder="e.g. 2751094695">
         </div>
         <div class="field">
-          <label>Sales Invoice # / OR #</label>
-          <div class="split">
-            <input id="si" name="si" placeholder="Sales Invoice #" title="Sales Invoice #">
-            <input id="or" name="or" placeholder="OR #" title="OR #">
-          </div>
+          <label for="si">Sales Invoice #</label>
+          <input id="si" name="si" placeholder="e.g. 15419">
         </div>
 
         <!-- Row 2 -->
@@ -218,7 +215,7 @@
     <div class="toolbar">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
         <select id="filterYear"></select>
-        <input id="search" placeholder="Search store, description, SI #, OR #, check #…">
+        <input id="search" placeholder="Search store, description, SI #, check #…">
       </div>
       <div class="totals" id="totals"></div>
     </div>
@@ -244,7 +241,7 @@
   const $ = id => document.getElementById(id);
   const peso = n => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-  const FIELDS = ['date','store','check','si','or','description','quantity','amount','destination','remarks','spread','cr1','cr2'];
+  const FIELDS = ['date','store','check','si','description','quantity','amount','destination','remarks','spread','cr1','cr2'];
   const REQUIRED = ['date','store','description','quantity','amount','destination'];
 
   async function call(fn, ...args) {
@@ -318,7 +315,7 @@
     const fy = $('filterYear').value;
     const q = $('search').value.trim().toLowerCase();
     let rows = d.records.filter(r => (!fy || String(r.year) === fy));
-    if (q) rows = rows.filter(r => [r.id, r.store, r.description, r.si, r.or, r.check, r.cr1, r.cr2, r.destination, r.remarks, r.spread].join(' ').toLowerCase().includes(q));
+    if (q) rows = rows.filter(r => [r.id, r.store, r.description, r.si, r.check, r.cr1, r.cr2, r.destination, r.remarks, r.spread].join(' ').toLowerCase().includes(q));
     rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.id.localeCompare(b.id));
 
     const total = rows.reduce((s, r) => s + r.amount, 0);
@@ -330,7 +327,7 @@
     }
     $('tbody').innerHTML = rows.map(r => {
       const refs = [
-        r.check && 'Check # ' + esc(r.check), r.si && 'SI # ' + esc(r.si), r.or && 'OR # ' + esc(r.or),
+        r.check && 'Check # ' + esc(r.check), r.si && 'SI # ' + esc(r.si),
         r.cr1 && 'CR # ' + esc(r.cr1), r.cr2 && 'CR # ' + esc(r.cr2)
       ].filter(Boolean).join('<br>');
       return `<tr>
@@ -388,7 +385,7 @@
   window.startEdit = id => {
     const r = state.data.records.find(x => x.id === id); if (!r) return;
     state.editingId = id;
-    const map = { date: r.date, store: r.store, check: r.check, si: r.si, or: r.or, description: r.description, quantity: r.quantity,
+    const map = { date: r.date, store: r.store, check: r.check, si: r.si, description: r.description, quantity: r.quantity,
                   amount: r.amount, destination: r.destination, remarks: r.remarks, spread: r.spread, cr1: r.cr1, cr2: r.cr2 };
     FIELDS.forEach(f => { $(f).value = map[f] == null ? '' : map[f]; $(f).classList.remove('invalid'); });
     $('formTitle').textContent = 'Edit record';

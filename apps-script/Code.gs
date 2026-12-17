@@ -204,7 +204,7 @@ function ensureSetup_() {
     }
   }
   if (!isClosed_(nowYear)) yearSheet_(nowYear, true);
-  migrateImportedPurchaseRecords_();
+  return migrateImportedPurchaseRecords_();
 }
 
 /**
@@ -216,6 +216,8 @@ function migrateImportedPurchaseRecords_() {
   const ss = ss_();
   const existing = readAll_(true);
   let migrated = 0;
+  let skippedInvalidDate = 0;
+  const skippedDateRows = [];
 
   const normalizeHeader = value => String(value == null ? '' : value)
     .toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -286,6 +288,27 @@ function migrateImportedPurchaseRecords_() {
       const oldId = clean_(sourceRow[COL.ID]);
       if (ID_RE.test(oldId)) continue;
 
+      // Ignore incomplete rows before attempting date parsing. A single blank or
+      // malformed date must never prevent the entire recorder from opening.
+      const store = clean_(sourceRow[COL.STORE]);
+      const description = clean_(sourceRow[COL.DESC]);
+      const destination = clean_(sourceRow[COL.DEST]);
+      if (!store || !description || !destination) continue;
+
+      let normalizedDate;
+      try {
+        normalizedDate = dateString(sourceRow[COL.DATE]);
+      } catch (err) {
+        skippedInvalidDate++;
+        skippedDateRows.push(yearName + '!row ' + rowNum);
+        console.warn(
+          '[migration] Skipped ' + yearName + '!row ' + rowNum +
+          ' because its purchase date is blank or unrecognized. ' +
+          'The original row was preserved. ' + (err && err.message ? err.message : '')
+        );
+        continue;
+      }
+
       const rawAmount = sourceRow[COL.AMOUNT];
       const rawAmountText = clean_(rawAmount);
       const isUsd = rawAmountText.indexOf('$') >= 0
@@ -293,14 +316,14 @@ function migrateImportedPurchaseRecords_() {
       const remarks = clean_(sourceRow[COL.REMARKS]);
 
       const data = {
-        date: dateString(sourceRow[COL.DATE]),
-        store: clean_(sourceRow[COL.STORE]),
+        date: normalizedDate,
+        store: store,
         check: clean_(sourceRow[COL.CHECK]),
         si: clean_(sourceRow[COL.SI]),
-        description: clean_(sourceRow[COL.DESC]),
+        description: description,
         quantity: quantityValue(sourceRow[COL.QTY]),
         amount: amountValue(rawAmount),
-        destination: clean_(sourceRow[COL.DEST]),
+        destination: destination,
         remarks: isUsd
           ? [remarks, 'Source amount ' + rawAmountText + ' (USD); PHP equivalent was not provided, so no conversion was assumed.'].filter(Boolean).join('; ')
           : remarks,
@@ -309,7 +332,6 @@ function migrateImportedPurchaseRecords_() {
         cr2: clean_(sourceRow[COL.CR2])
       };
 
-      if (!data.store || !data.description || !data.destination) continue;
       const v = validate_(data);
       if (isClosed_(year)) throw new Error('Cannot normalize imported records because ' + year + ' is closed.');
 
@@ -327,6 +349,18 @@ function migrateImportedPurchaseRecords_() {
   if (migrated) {
     console.log('[migration] Normalized ' + migrated + ' existing purchase rows in the annual sheet(s).');
   }
+  if (skippedInvalidDate) {
+    console.warn(
+      '[migration] ' + skippedInvalidDate +
+      ' imported row(s) were left unchanged because their purchase date is blank or unrecognized: ' +
+      skippedDateRows.join(', ')
+    );
+  }
+  return {
+    migrated: migrated,
+    skippedInvalidDate: skippedInvalidDate,
+    skippedDateRows: skippedDateRows.slice(0, 10)
+  };
 }
 function statusSheet_() {
   const ss = ss_();
@@ -488,7 +522,7 @@ function withLock_(fn) {
 
 function getInitData() {
   assertUser_();
-  withLock_(() => ensureSetup_());
+  const migration = withLock_(() => ensureSetup_());
   const status = yearStatusMap_();
   const rows = readAll_(false);
   const records = rows.map(x => rowToObj_(x.r, x.rowNum, x.year));
@@ -519,7 +553,8 @@ function getInitData() {
     stores: Array.from(stores).sort(),
     destinations: Array.from(dests).sort(),
     today: Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'),
-    sheetUrl: ss_().getUrl()
+    sheetUrl: ss_().getUrl(),
+    migration: migration || { migrated: 0, skippedInvalidDate: 0, skippedDateRows: [] }
   };
 }
 

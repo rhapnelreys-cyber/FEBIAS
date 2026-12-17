@@ -46,3 +46,16 @@ The spreadsheet URL is available from the **Open spreadsheet** link in the app h
 Suggested repository name: `FEBIAS-IT-IP-Registry`
 
 Suggested description: `Internal IT static IPv4 assignment registry for FEBIAS College of Bible, built with Google Apps Script and Google Sheets.`
+
+## Render hosting (added December 2026)
+
+The Render-ready app is in this subdirectory. Its architecture is Browser → Render (Express password session) → Google Apps Script JSON API (secret key) → Google Sheets.
+
+1. In the Apps Script project, replace Code.gs and appsscript.json with the files in apps-script/. Run setup() once and authorize it.
+2. From the created spreadsheet, open IT Registry → Show API key for Render.
+3. Deploy Apps Script as a Web App, executing as the owner and accessible to Anyone. The public GET response contains no data; POST operations require the API key.
+4. Create a Render Web Service from this repository with Root Directory it-static-ip-registry, Node runtime, build command npm install, start command npm start, Singapore region, and /healthz health check.
+5. Add APPS_SCRIPT_URL (the Apps Script /exec URL) and API_KEY (the key from the spreadsheet menu) to Render Environment. APP_PASSWORD and SESSION_SECRET are also required and should be long unique secrets.
+6. Save environment changes and let Render redeploy.
+
+The website does not put the API key in browser code. Static IP assignment does not automatically configure routers, switches, DHCP, or endpoint network adapters.

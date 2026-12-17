@@ -40,13 +40,85 @@ const COL = Object.freeze({
   LOCATION: 6, MAC: 7, STATUS: 8, REMARKS: 9, CREATED: 10, UPDATED: 11
 });
 
-/** Web app entry point. */
+/**
+ * Public GET response is intentionally informational only. Registry data is
+ * available only through the keyed POST API used by the Render server.
+ */
 function doGet() {
-  ensureDatabase_();
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle(CONFIG.APP_TITLE)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    service: CONFIG.APP_TITLE,
+    message: 'API endpoint is online. Open the authorized Render application to use the registry.'
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** Menu for issuing and rotating the Render server-to-server API key. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('IT Registry')
+    .addItem('Show API key for Render', 'menuShowRenderApiKey')
+    .addItem('Reset API key for Render', 'menuResetRenderApiKey')
+    .addToUi();
+}
+
+function getRenderApiKey_() {
+  const props = PropertiesService.getScriptProperties();
+  let key = props.getProperty('RENDER_API_KEY');
+  if (!key) {
+    key = (Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props.setProperty('RENDER_API_KEY', key);
+  }
+  return key;
+}
+
+function menuShowRenderApiKey() {
+  SpreadsheetApp.getUi().alert(
+    'API key for Render',
+    'Copy this key into the API_KEY environment variable of the FEBIAS IT Registry Render service. Keep it private:\\n\\n' + getRenderApiKey_(),
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function menuResetRenderApiKey() {
+  const ui = SpreadsheetApp.getUi();
+  const choice = ui.alert('Reset Render API key?', 'The Render app will stop connecting until its API_KEY environment variable is updated.', ui.ButtonSet.OK_CANCEL);
+  if (choice !== ui.Button.OK) return;
+  PropertiesService.getScriptProperties().deleteProperty('RENDER_API_KEY');
+  menuShowRenderApiKey();
+}
+
+/** Server-to-server API endpoint. The key is never sent to browser code. */
+function doPost(e) {
+  let response;
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const expectedKey = PropertiesService.getScriptProperties().getProperty('RENDER_API_KEY');
+    if (!expectedKey || !constantTimeEquals_(body.key, expectedKey)) {
+      throw new Error('Unauthorized API request. Check the API_KEY setting in Render.');
+    }
+    const actions = {
+      getInitialData: getInitialData,
+      saveAssignment: saveAssignment,
+      deleteAssignment: deleteAssignment,
+      getSpreadsheetUrl: getSpreadsheetUrl
+    };
+    const handler = actions[body.fn];
+    if (typeof handler !== 'function') throw new Error('Unknown API action.');
+    const args = Array.isArray(body.args) ? body.args : [];
+    response = { ok: true, result: handler.apply(null, args) };
+  } catch (error) {
+    response = { ok: false, error: error && error.message ? error.message : String(error) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(response))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function constantTimeEquals_(provided, expected) {
+  const a = String(provided == null ? '' : provided);
+  const b = String(expected == null ? '' : expected);
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
 }
 
 /** Run once manually in the editor to authorize and create the database. */

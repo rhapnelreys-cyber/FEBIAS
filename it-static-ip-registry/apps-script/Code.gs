@@ -70,10 +70,22 @@ function getRenderApiKey_() {
   return key;
 }
 
+/**
+ * Run this function manually from the Apps Script editor after setup().
+ * Copy the printed key into Render's API_KEY environment variable.
+ */
+function showRenderApiKey() {
+  const key = getRenderApiKey_();
+  Logger.log('Copy this value into Render → Environment → API_KEY (keep it private):');
+  Logger.log(key);
+  return key;
+}
+
 function menuShowRenderApiKey() {
+  const key = getRenderApiKey_();
   SpreadsheetApp.getUi().alert(
     'API key for Render',
-    'Copy this key into the API_KEY environment variable of the FEBIAS IT Registry Render service. Keep it private:\n\n' + getRenderApiKey_(),
+    'Copy this key into the API_KEY environment variable of the FEBIAS IT Registry Render service. Keep it private:\n\n' + key,
     SpreadsheetApp.getUi().ButtonSet.OK
   );
 }

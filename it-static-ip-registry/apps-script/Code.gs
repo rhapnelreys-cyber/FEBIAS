@@ -73,7 +73,7 @@ function getRenderApiKey_() {
 function menuShowRenderApiKey() {
   SpreadsheetApp.getUi().alert(
     'API key for Render',
-    'Copy this key into the API_KEY environment variable of the FEBIAS IT Registry Render service. Keep it private:\\n\\n' + getRenderApiKey_(),
+    'Copy this key into the API_KEY environment variable of the FEBIAS IT Registry Render service. Keep it private:\n\n' + getRenderApiKey_(),
     SpreadsheetApp.getUi().ButtonSet.OK
   );
 }

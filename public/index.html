@@ -279,6 +279,17 @@
       if (!d) throw new Error('No data returned from the server.');
       state.data = d;
       render(keepFilter);
+      const skipped = d.migration && Number(d.migration.skippedInvalidDate || 0);
+      if (skipped) {
+        const locations = Array.isArray(d.migration.skippedDateRows)
+          ? d.migration.skippedDateRows.join(', ')
+          : '';
+        toast(
+          'Records loaded. ' + skipped + ' imported row(s) were not migrated because the purchase date is blank or invalid.' +
+          (locations ? ' Check: ' + locations + (skipped > 10 ? ' and more' : '') + '.' : ''),
+          'err'
+        );
+      }
     } catch (e) { toast('Could not load records: ' + e.message, 'err'); }
     finally { busy(false); }
   }

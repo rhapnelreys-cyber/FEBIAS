@@ -52,7 +52,7 @@ Suggested description: `Internal IT static IPv4 assignment registry for FEBIAS C
 The Render-ready app is in this subdirectory. Its architecture is Browser → Render (Express password session) → Google Apps Script JSON API (secret key) → Google Sheets.
 
 1. In the Apps Script project, replace Code.gs and appsscript.json with the files in apps-script/. Run setup() once and authorize it.
-2. From the created spreadsheet, open IT Registry → Show API key for Render.
+2. In the Apps Script editor, select the `showRenderApiKey` function and click Run. Copy the key printed in the execution log. (The spreadsheet menu is also available if the script is later bound to the spreadsheet.)
 3. Deploy Apps Script as a Web App, executing as the owner and accessible to Anyone. The public GET response contains no data; POST operations require the API key.
 4. Create a Render Web Service from this repository with Root Directory it-static-ip-registry, Node runtime, build command npm install, start command npm start, Singapore region, and /healthz health check.
 5. Add APPS_SCRIPT_URL (the Apps Script /exec URL) and API_KEY (the key from the spreadsheet menu) to Render Environment. APP_PASSWORD and SESSION_SECRET are also required and should be long unique secrets.

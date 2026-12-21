@@ -5,12 +5,17 @@
  * Google Apps Script backend for the IT network inventory web app.
  *
  * FIRST RUN:
- * 1. Run setup() once from the Apps Script editor and authorize it.
- * 2. Deploy as a Web app, executing as the deploying account.
- * 3. Restrict access to users in your FEBIAS Google Workspace domain.
+ * 1. Open the registry spreadsheet, choose Extensions > Apps Script, and paste
+ *    this file, Index.html and appsscript.json into that project.
+ * 2. Run setup() once from the editor and authorize it.
+ * 3. Deploy as a Web app, executing as the deploying account.
  *
- * The first setup creates the Google spreadsheet and stores its ID in
- * Script Properties. The spreadsheet URL is shown in the web app header.
+ * The app uses the spreadsheet the script is attached to. A standalone script
+ * creates a new spreadsheet instead. Either way its ID is kept in Script
+ * Properties.
+ *
+ * WHO CAN OPEN THE PAGE: the spreadsheet's owner and the people it is shared
+ * with as editors. Everyone else gets a short message and no data.
  */
 
 const CONFIG = Object.freeze({
@@ -41,23 +46,75 @@ const COL = Object.freeze({
 });
 
 /**
- * Public GET response is intentionally informational only. Registry data is
- * available only through the keyed POST API used by the Render server.
+ * Spreadsheet editors get the registry page. Anyone else, including anonymous
+ * visitors of the API deployment, gets plain JSON without registry data. It is
+ * not an HTML page, so google.script.run is not available to them.
  */
 function doGet() {
+  if (isAuthorizedUser_()) {
+    return HtmlService.createHtmlOutputFromFile('Index')
+      .setTitle(CONFIG.APP_TITLE)
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
     service: CONFIG.APP_TITLE,
-    message: 'API endpoint is online. Open the authorized Render application to use the registry.'
+    message: 'Online. Ask the IT team to share the registry spreadsheet with your FEBIAS account to use this app.'
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
-/** Menu for issuing and rotating the Render server-to-server API key. */
+/** True only while doPost runs a request that carried the correct API key. */
+let API_CALL_ = false;
+
+/** The spreadsheet's owner and editors, or a keyed API call from Render. */
+function isAuthorizedUser_() {
+  if (API_CALL_) return true;
+  const email = activeEmail_();
+  if (!email) return false;
+  if (email === ownerEmail_()) return true;
+  return getSpreadsheet_().getEditors()
+    .some(user => String(user.getEmail() || '').toLowerCase() === email);
+}
+
+function activeEmail_() {
+  return String(Session.getActiveUser().getEmail() || '').toLowerCase();
+}
+
+function ownerEmail_() {
+  return String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+}
+
+function assertUser_() {
+  if (!isAuthorizedUser_()) throw new Error('You do not have access to this registry. Ask the IT team to share the spreadsheet with you.');
+}
+
+/** For functions that must run only from the owner's editor or menu. */
+function assertOwner_() {
+  const email = activeEmail_();
+  if (!email || email !== ownerEmail_()) throw new Error('Only the owner of this script can do this.');
+}
+
+/** Spreadsheet menu. */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('IT Registry')
+    .addItem('Show web app link', 'menuShowLink')
+    .addItem('Number the rows I typed', 'menuNumberRows')
+    .addSeparator()
     .addItem('Show API key for Render', 'menuShowRenderApiKey')
     .addItem('Reset API key for Render', 'menuResetRenderApiKey')
     .addToUi();
+}
+
+function menuShowLink() {
+  const ui = SpreadsheetApp.getUi();
+  const url = ScriptApp.getService().getUrl();
+  ui.alert('Static IP Registry', url ? 'Web app link:\n\n' + url
+    : 'The web app is not deployed yet. In Apps Script choose Deploy > New deployment > Web app.', ui.ButtonSet.OK);
+}
+
+function menuNumberRows() {
+  const count = withLock_(() => adoptTypedRows_(getSpreadsheet_().getSheetByName(CONFIG.DATA_SHEET)));
+  SpreadsheetApp.getUi().alert(count ? count + ' row(s) numbered.' : 'Every row already has a Record ID.');
 }
 
 function getRenderApiKey_() {
@@ -75,6 +132,7 @@ function getRenderApiKey_() {
  * Copy the printed key into Render's API_KEY environment variable.
  */
 function showRenderApiKey() {
+  assertOwner_();
   const key = getRenderApiKey_();
   Logger.log('Copy this value into Render → Environment → API_KEY (keep it private):');
   Logger.log(key);
@@ -82,6 +140,7 @@ function showRenderApiKey() {
 }
 
 function menuShowRenderApiKey() {
+  assertOwner_();
   const key = getRenderApiKey_();
   SpreadsheetApp.getUi().alert(
     'API key for Render',
@@ -91,6 +150,7 @@ function menuShowRenderApiKey() {
 }
 
 function menuResetRenderApiKey() {
+  assertOwner_();
   const ui = SpreadsheetApp.getUi();
   const choice = ui.alert('Reset Render API key?', 'The Render app will stop connecting until its API_KEY environment variable is updated.', ui.ButtonSet.OK_CANCEL);
   if (choice !== ui.Button.OK) return;
@@ -116,9 +176,12 @@ function doPost(e) {
     const handler = actions[body.fn];
     if (typeof handler !== 'function') throw new Error('Unknown API action.');
     const args = Array.isArray(body.args) ? body.args : [];
+    API_CALL_ = true;
     response = { ok: true, result: handler.apply(null, args) };
   } catch (error) {
     response = { ok: false, error: error && error.message ? error.message : String(error) };
+  } finally {
+    API_CALL_ = false;
   }
   return ContentService.createTextOutput(JSON.stringify(response))
     .setMimeType(ContentService.MimeType.JSON);
@@ -133,9 +196,13 @@ function constantTimeEquals_(provided, expected) {
   return mismatch === 0;
 }
 
-/** Run once manually in the editor to authorize and create the database. */
+/** Run once manually in the editor to authorize and prepare the spreadsheet. */
 function setup() {
-  const ss = ensureDatabase_();
+  assertOwner_();
+  const ss = getSpreadsheet_();
+  formatDataSheet_(ss.getSheetByName(CONFIG.DATA_SHEET));
+  formatAuditSheet_(ss.getSheetByName(CONFIG.AUDIT_SHEET));
+  Logger.log('Ready: ' + ss.getName() + ' ' + ss.getUrl());
   return {
     success: true,
     spreadsheetName: ss.getName(),
@@ -144,39 +211,51 @@ function setup() {
   };
 }
 
-function ensureDatabase_() {
+let SS_CACHE_ = null;
+function getSpreadsheet_() {
+  return SS_CACHE_ || (SS_CACHE_ = ensureDatabase_());
+}
+
+/** Saved spreadsheet first, then the one this script is attached to, then a new one. */
+function openSpreadsheet_() {
   const props = PropertiesService.getScriptProperties();
-  let id = props.getProperty(CONFIG.SPREADSHEET_PROPERTY);
-  let ss;
-  if (id) {
-    try { ss = SpreadsheetApp.openById(id); }
-    catch (err) { ss = null; }
-  }
-  if (!ss) {
-    ss = SpreadsheetApp.create('FEBIAS IT - Static IP Assignment Registry');
-    props.setProperty(CONFIG.SPREADSHEET_PROPERTY, ss.getId());
-  }
-
-  let data = ss.getSheetByName(CONFIG.DATA_SHEET);
-  if (!data) data = ss.getSheets()[0].setName(CONFIG.DATA_SHEET);
-  if (data.getLastRow() === 0) data.getRange(1, 1, 1, CONFIG.HEADERS.length).setValues([CONFIG.HEADERS]);
-  else {
-    const existing = data.getRange(1, 1, 1, CONFIG.HEADERS.length).getDisplayValues()[0];
-    if (existing[0] !== CONFIG.HEADERS[0]) {
-      throw new Error('The configured IP Assignments sheet has unexpected headers. Please check the spreadsheet before continuing.');
-    }
-  }
-  formatDataSheet_(data);
-
-  let audit = ss.getSheetByName(CONFIG.AUDIT_SHEET);
-  if (!audit) audit = ss.insertSheet(CONFIG.AUDIT_SHEET);
-  if (audit.getLastRow() === 0) audit.getRange(1, 1, 1, CONFIG.AUDIT_HEADERS.length).setValues([CONFIG.AUDIT_HEADERS]);
-  formatAuditSheet_(audit);
+  const id = props.getProperty(CONFIG.SPREADSHEET_PROPERTY);
+  // A saved spreadsheet that cannot be opened is an error. Creating another one
+  // here would split the records between two files.
+  if (id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.getActiveSpreadsheet() ||
+    SpreadsheetApp.create('FEBIAS IT - Static IP Assignment Registry');
+  props.setProperty(CONFIG.SPREADSHEET_PROPERTY, ss.getId());
   return ss;
 }
 
-function getSpreadsheet_() {
-  return ensureDatabase_();
+function ensureDatabase_() {
+  const ss = openSpreadsheet_();
+
+  let data = ss.getSheetByName(CONFIG.DATA_SHEET);
+  if (!data) {
+    const first = ss.getSheets()[0];
+    data = first.getLastRow() === 0 ? first.setName(CONFIG.DATA_SHEET) : ss.insertSheet(CONFIG.DATA_SHEET, 0);
+  }
+  if (data.getLastRow() === 0) {
+    data.getRange(1, 1, 1, CONFIG.HEADERS.length).setValues([CONFIG.HEADERS]);
+    formatDataSheet_(data);
+  } else {
+    const existing = data.getRange(1, 1, 1, CONFIG.HEADERS.length).getDisplayValues()[0];
+    const wrong = CONFIG.HEADERS.findIndex((header, index) => String(existing[index]).trim() !== header);
+    if (wrong >= 0) {
+      throw new Error('Column ' + String.fromCharCode(65 + wrong) + ' of the ' + CONFIG.DATA_SHEET +
+        ' tab should be "' + CONFIG.HEADERS[wrong] + '". Restore the original column order before continuing.');
+    }
+  }
+
+  let audit = ss.getSheetByName(CONFIG.AUDIT_SHEET);
+  if (!audit) audit = ss.insertSheet(CONFIG.AUDIT_SHEET);
+  if (audit.getLastRow() === 0) {
+    audit.getRange(1, 1, 1, CONFIG.AUDIT_HEADERS.length).setValues([CONFIG.AUDIT_HEADERS]);
+    formatAuditSheet_(audit);
+  }
+  return ss;
 }
 
 function formatDataSheet_(sheet) {
@@ -185,13 +264,16 @@ function formatDataSheet_(sheet) {
     .setBackground(CONFIG.HEADER_BG).setFontColor('#ffffff').setFontWeight('bold')
     .setWrap(true).setVerticalAlignment('middle');
   sheet.setRowHeight(1, 34);
-  const widths = [150, 120, 210, 140, 190, 180, 180, 150, 120, 260, 170, 170];
+  const widths = [130, 120, 210, 140, 190, 180, 180, 150, 120, 260, 150, 150];
   widths.forEach((width, index) => sheet.setColumnWidth(index + 1, width));
-  const rows = Math.max(sheet.getMaxRows() - 1, 1);
-  sheet.getRange(2, COL.ID + 1, rows, 1).setNumberFormat('@');
-  sheet.getRange(2, COL.DATE + 1, rows, 1).setNumberFormat('@');
-  sheet.getRange(2, COL.IP + 1, rows, 1).setNumberFormat('@');
-  sheet.getRange(2, COL.MAC + 1, rows, 1).setNumberFormat('@');
+  formatRows_(sheet, 2, Math.max(sheet.getMaxRows() - 1, 1));
+}
+
+/** IDs, IPs and MACs stay text; dates are real dates so they sort correctly. */
+function formatRows_(sheet, row, count) {
+  [COL.ID, COL.IP, COL.MAC].forEach(col => sheet.getRange(row, col + 1, count, 1).setNumberFormat('@'));
+  sheet.getRange(row, COL.DATE + 1, count, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(row, COL.CREATED + 1, count, 2).setNumberFormat('yyyy-mm-dd hh:mm');
 }
 
 function formatAuditSheet_(sheet) {
@@ -201,10 +283,45 @@ function formatAuditSheet_(sheet) {
   [170, 130, 150, 210, 140, 320].forEach((width, index) => sheet.setColumnWidth(index + 1, width));
 }
 
+/** True for a row someone typed into the sheet that has no Record ID yet. */
+function isTypedRow_(row) {
+  return !clean_(row[COL.ID]) && !!(clean_(row[COL.NAME]) || clean_(row[COL.IP]));
+}
+
+/**
+ * Gives rows typed straight into the sheet a Record ID, so the app lists them
+ * and checks them for duplicate IPs. Call it while holding the script lock.
+ */
+function adoptTypedRows_(sheet) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const values = sheet.getRange(2, 1, last - 1, CONFIG.HEADERS.length).getValues();
+  let count = 0;
+  values.forEach((row, index) => {
+    if (!isTypedRow_(row)) return;
+    const rowNumber = index + 2;
+    const id = nextRecordId_(readRecords_(sheet));
+    const now = new Date();
+    formatRows_(sheet, rowNumber, 1);
+    sheet.getRange(rowNumber, COL.ID + 1).setValue(id);
+    if (!clean_(row[COL.STATUS])) sheet.getRange(rowNumber, COL.STATUS + 1).setValue('Assigned');
+    if (!row[COL.CREATED]) sheet.getRange(rowNumber, COL.CREATED + 1).setValue(now);
+    sheet.getRange(rowNumber, COL.UPDATED + 1).setValue(now);
+    writeAudit_('ASSIGNED', id, clean_(row[COL.NAME]), clean_(row[COL.IP]), 'Row typed directly in the spreadsheet.');
+    count++;
+  });
+  return count;
+}
+
 /** Returns all data needed by the browser UI. */
 function getInitialData() {
+  assertUser_();
   const ss = getSpreadsheet_();
   const sheet = ss.getSheetByName(CONFIG.DATA_SHEET);
+  const last = sheet.getLastRow();
+  if (last > 1 && sheet.getRange(2, 1, last - 1, CONFIG.HEADERS.length).getValues().some(isTypedRow_)) {
+    withLock_(() => adoptTypedRows_(sheet));
+  }
   const records = readRecords_(sheet);
   const counts = { total: records.length, assigned: 0, reserved: 0, maintenance: 0, released: 0 };
   const departments = new Set(CONFIG.DEPARTMENTS);
@@ -232,7 +349,7 @@ function readRecords_(sheet) {
     id: String(row[COL.ID] || ''),
     dateAssigned: normalizeDate_(row[COL.DATE]),
     name: String(row[COL.NAME] || ''),
-    ip: String(row[COL.IP] || ''),
+    ip: clean_(row[COL.IP]),
     department: String(row[COL.DEPARTMENT] || ''),
     device: String(row[COL.DEVICE] || ''),
     location: String(row[COL.LOCATION] || ''),
@@ -244,17 +361,19 @@ function readRecords_(sheet) {
 
 function normalizeDate_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
-    return Utilities.formatDate(value, Session.getScriptTimeZone() || 'Asia/Manila', 'yyyy-MM-dd');
+    return Utilities.formatDate(value, getSpreadsheet_().getSpreadsheetTimeZone() || 'Asia/Manila', 'yyyy-MM-dd');
   }
   return String(value || '').trim();
 }
 
 /** Create or update an IP assignment. Pass id to update an existing record. */
 function saveAssignment(payload, id) {
+  assertUser_();
   return withLock_(() => {
     const data = validateAssignment_(payload);
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(CONFIG.DATA_SHEET);
+    adoptTypedRows_(sheet);
     const rows = readRecords_(sheet);
 
     const duplicate = rows.find(record =>
@@ -284,11 +403,9 @@ function saveAssignment(payload, id) {
     ]];
 
     const target = existing ? rowNumber : sheet.getLastRow() + 1;
+    if (target > sheet.getMaxRows()) sheet.insertRowAfter(sheet.getMaxRows());
+    formatRows_(sheet, target, 1); // before writing, so IPs and IDs are stored as text
     sheet.getRange(target, 1, 1, CONFIG.HEADERS.length).setValues(row);
-    sheet.getRange(target, COL.ID + 1).setNumberFormat('@');
-    sheet.getRange(target, COL.DATE + 1).setNumberFormat('@');
-    sheet.getRange(target, COL.IP + 1).setNumberFormat('@');
-    sheet.getRange(target, COL.MAC + 1).setNumberFormat('@');
 
     writeAudit_(existing ? 'UPDATED' : 'ASSIGNED', recordId, data.name, data.ip,
       existing ? 'Assignment details updated.' : 'New static IP assignment created.');
@@ -361,6 +478,7 @@ function nextRecordId_(records) {
 }
 
 function deleteAssignment(id) {
+  assertUser_();
   return withLock_(() => {
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(CONFIG.DATA_SHEET);
@@ -378,6 +496,7 @@ function writeAudit_(action, id, name, ip, details) {
 }
 
 function getSpreadsheetUrl() {
+  assertUser_();
   return getSpreadsheet_().getUrl();
 }
 

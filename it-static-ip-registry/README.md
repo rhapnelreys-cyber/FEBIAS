@@ -1,61 +1,64 @@
-# FEBIAS IT — Static IP Assignment Registry
+# FEBIAS IT: Static IP Assignment Registry
 
-A Google Apps Script web app backed by a Google Spreadsheet for the FEBIAS Information Technology department. It records who or what a static IPv4 address is assigned to, the department, device/hostname, office location, MAC address, assignment date, status, and remarks.
+Records who each static IP address is assigned to: **Name, Static IP, Department**, plus optional device, location, MAC address, date, status and remarks. The records are kept in a Google Sheet.
+
+There are two ways to open it, and both use the same sheet:
+
+| | Address | Who can open it |
+|---|---|---|
+| **Google page** (no hosting needed) | The Apps Script web app link | The sheet's owner and the FEBIAS accounts it is shared with as editors |
+| **Render site** (optional) | The Render service URL | Anyone with the staff password |
 
 ## Features
 
-- Automatically creates the Google Spreadsheet database on first setup.
-- Add, edit, and delete IP assignment records.
-- Validates IPv4 addresses and blocks duplicate IPs while an existing record is Assigned, Reserved, or in Maintenance.
-- Released IP addresses may be assigned again.
-- Tracks Assigned, Reserved, Maintenance, and Released statuses.
-- Dashboard counts, department and status filters, full-text search, and CSV export.
-- Writes create, update, and delete events to an Activity Log sheet.
-- Spreadsheet stores IP addresses as text to preserve their exact value.
-- Responsive interface styled for FEBIAS College of Bible.
+- Add, edit and delete assignments, with search, department and status filters, and CSV export
+- Blocks an IP address that is already Assigned, Reserved or in Maintenance; a Released IP can be given out again
+- Rows typed straight into the sheet get a Record ID the next time the app opens, or from **IT Registry → Number the rows I typed**
+- Record IDs such as `ITIP-2026-0001` are never reused
+- Creates, edits and deletes made in the app are written to the `Activity Log` tab
+
+## Spreadsheet
+
+Two tabs: `IP Assignments` and `Activity Log`. Keep the columns of `IP Assignments` in this order, because the app reads them by position:
+
+Record ID | Date Assigned | Name | Static IP | Department | Device / Hostname | Location / Office | MAC Address | Status | Remarks | Created At | Updated At
+
+`setup()` creates any missing tab, so the script also works from an empty spreadsheet.
+
+## Set up the Google page
+
+1. Open the registry spreadsheet and choose **Extensions → Apps Script**.
+2. Replace `Code.gs` with `apps-script/Code.gs`.
+3. Add an HTML file named `Index` and paste in `apps-script/Index.html`.
+4. In **Project Settings**, tick **Show "appsscript.json" manifest file in editor**, then replace that file with `apps-script/appsscript.json`.
+5. Select `setup` in the function list, click **Run**, and approve the permissions.
+6. Choose **Deploy → New deployment → Web app**. Execute as **Me**; access **Anyone within FEBIAS**. Copy the link.
+7. Share the spreadsheet, as editor, with each person who should use the app.
+
+After changing the code, use **Deploy → Manage deployments → Edit → New version**.
+
+## Add the Render site (optional)
+
+Browser → Render (password login) → Apps Script API (secret key) → Google Sheet
+
+1. In Apps Script, make a **second** deployment: execute as **Me**, access **Anyone**. Visitors without the key get a status message and no records.
+2. In the spreadsheet, choose **IT Registry → Show API key for Render**.
+3. In the Render service (root directory `it-static-ip-registry`, build `npm install`, start `npm start`, health check `/healthz`), set these variables:
+
+| Name | Value |
+|---|---|
+| `APPS_SCRIPT_URL` | The second deployment's URL, ending in `/exec` |
+| `API_KEY` | The key from step 2 |
+| `APP_PASSWORD` | The password IT staff will use |
+| `SESSION_SECRET` | A long random value |
+
+## Security
+
+- IP addresses, MAC addresses and staff names are internal information. Share the sheet only with people who should see them, and never commit the API key or the password.
+- Editing access to the sheet is also access to the app. To remove someone from both, remove them from the sheet.
+- The registry only records assignments. The IP still has to be set on the device, router or DHCP server.
 
 ## Project files
 
-- `apps-script/Code.gs` — server-side Apps Script and spreadsheet setup.
-- `apps-script/Index.html` — browser UI.
-- `apps-script/appsscript.json` — Apps Script V8 manifest; domain-only access is the intended deployment configuration.
-
-## Install and deploy
-
-1. Sign in to the Google account that will own the registry spreadsheet and deployment.
-2. Open [Google Apps Script](https://script.google.com/) and create a **New project** named `FEBIAS IT Static IP Registry`.
-3. Replace the default `Code.gs` with `apps-script/Code.gs` from this project.
-4. Add an HTML file named `Index` and paste `apps-script/Index.html` into it.
-5. Open Project Settings, enable **Show `appsscript.json` manifest file**, and replace the manifest with `apps-script/appsscript.json`.
-6. Select `setup` in the Apps Script function picker and click **Run**. Review the requested Google permissions and authorize. The setup function creates the spreadsheet with the `IP Assignments` and `Activity Log` tabs.
-7. In Apps Script, choose **Deploy → New deployment → Web app**.
-8. Set **Execute as** to the deploying account. Set **Who has access** to users in the FEBIAS Google Workspace domain. Do **not** publish this internal network registry to anonymous/public access.
-9. Click Deploy, authorize if prompted, and copy the web app URL for the IT team.
-
-The spreadsheet URL is available from the **Open spreadsheet** link in the app header. The spreadsheet ID is saved in Script Properties under `IT_IP_REGISTRY_SPREADSHEET_ID`.
-
-## Important security notes
-
-- Static IPs, MAC addresses, staff names, and office locations are internal IT information. Restrict the deployment to the organization's Google Workspace users and share the backing spreadsheet only with the appropriate IT administrators.
-- The app runs as the deploying account, so actions in the sheet are performed using that account's permissions.
-- Google Apps Script deployment access is a Google-side setting. The manifest documents the intended domain-only deployment, but verify the access setting in the deployment dialog before distributing the URL.
-- This registry records assignments; it does not configure routers, switches, DHCP reservations, firewalls, or endpoint network adapters. The IT team must still apply the network configuration on the relevant equipment.
-
-## GitHub repository suggestion
-
-Suggested repository name: `FEBIAS-IT-IP-Registry`
-
-Suggested description: `Internal IT static IPv4 assignment registry for FEBIAS College of Bible, built with Google Apps Script and Google Sheets.`
-
-## Render hosting (added December 2026)
-
-The Render-ready app is in this subdirectory. Its architecture is Browser → Render (Express password session) → Google Apps Script JSON API (secret key) → Google Sheets.
-
-1. In the Apps Script project, replace Code.gs and appsscript.json with the files in apps-script/. Run setup() once and authorize it.
-2. In the Apps Script editor, select the `showRenderApiKey` function and click Run. Copy the key printed in the execution log. (The spreadsheet menu is also available if the script is later bound to the spreadsheet.)
-3. Deploy Apps Script as a Web App, executing as the owner and accessible to Anyone. The public GET response contains no data; POST operations require the API key.
-4. Create a Render Web Service from this repository with Root Directory it-static-ip-registry, Node runtime, build command npm install, start command npm start, Singapore region, and /healthz health check.
-5. Add APPS_SCRIPT_URL (the Apps Script /exec URL) and API_KEY (the key from the spreadsheet menu) to Render Environment. APP_PASSWORD and SESSION_SECRET are also required and should be long unique secrets.
-6. Save environment changes and let Render redeploy.
-
-The website does not put the API key in browser code. Static IP assignment does not automatically configure routers, switches, DHCP, or endpoint network adapters.
+- `apps-script/`: `Code.gs` (backend), `Index.html` (page), `appsscript.json` (settings)
+- `server.js`, `public/`: the Render site

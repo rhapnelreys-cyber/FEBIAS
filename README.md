@@ -17,6 +17,7 @@ Browser ──► Render (Node/Express, password login) ──► Google Apps Sc
   Description, Quantity, Amount, Destination, Remarks, Spread Sheet, CR #1, CR #2
 - Auto Record IDs (`FA-2026-0001`), receipt numbers kept as text (leading zeros preserved), amounts in ₱
 - Records table with search, year filter, edit and delete
+- Export to Excel (.xlsx) or CSV: exports the records shown, so the year filter and search apply
 - Duplicate warning (same store + same Sales Invoice #)
 - **One tab per year** (2026, 2027, …) with the same columns. Each record goes into the tab for its
   Date Purchased year; the current year's tab is created automatically.

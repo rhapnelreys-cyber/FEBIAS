@@ -11,9 +11,10 @@ There are two ways to open it, and both use the same sheet:
 
 ## Features
 
-- Add, edit and delete assignments, with search, department and status filters, and CSV export
+- Add, edit and delete assignments, with search, department and status filters
 - Blocks an IP address that is already Assigned, Reserved or in Maintenance; a Released IP can be given out again
 - Rows typed straight into the sheet get a Record ID the next time the app opens, or from **IT Registry → Number the rows I typed**
+- Export to Excel (.xlsx) or CSV: exports the records shown, so the filters and search apply
 - Record IDs such as `ITIP-2026-0001` are never reused
 - Creates, edits and deletes made in the app are written to the `Activity Log` tab
 

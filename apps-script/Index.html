@@ -21,8 +21,8 @@
   .brandbox .divider{width:1px;align-self:stretch;background:rgba(255,255,255,.28)}
   header h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.1px}
   header .sub{color:#f0d98f;font-size:12.5px;margin-top:2px;font-weight:500;letter-spacing:.3px}
-  header a{color:#eaf5f1;font-size:13px;text-decoration:none;border:1px solid rgba(255,255,255,.3);padding:7px 12px;border-radius:7px}
-  header a:hover{background:rgba(255,255,255,.08)}
+  header a,header button{color:#eaf5f1;font:inherit;font-size:13px;background:none;cursor:pointer;text-decoration:none;border:1px solid rgba(255,255,255,.3);padding:7px 12px;border-radius:7px}
+  header a:hover,header button:hover{background:rgba(255,255,255,.08)}
   main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}
 
   .years{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
@@ -123,7 +123,11 @@
       <div class="sub">FINANCE ASSET REGISTER · BUSINESS OFFICE</div>
     </div>
   </div>
-  <a id="sheetLink" href="#" target="_blank" rel="noopener">Open spreadsheet ↗</a>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a id="sheetLink" href="#" target="_blank" rel="noopener">Open spreadsheet ↗</a>
+    <button type="button" id="exportXlsxBtn">Export Excel ↓</button>
+    <button type="button" id="exportCsvBtn">Export CSV ↓</button>
+  </div>
 </header>
 
 <main>
@@ -299,14 +303,20 @@
     updateDateWarning();
   }
 
-  function renderTable() {
-    const d = state.data; if (!d) return;
+  /** The records shown in the table: year filter, search, oldest first. */
+  function filteredRecords() {
+    const d = state.data; if (!d) return [];
     const fy = $('filterYear').value;
     const q = $('search').value.trim().toLowerCase();
     let rows = d.records.filter(r => (!fy || String(r.year) === fy));
     if (q) rows = rows.filter(r => [r.id, r.store, r.description, r.si, r.check, r.cr1, r.cr2, r.destination, r.remarks, r.spread].join(' ').toLowerCase().includes(q));
     rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.id.localeCompare(b.id));
+    return rows;
+  }
 
+  function renderTable() {
+    const d = state.data; if (!d) return;
+    const rows = filteredRecords();
     const total = rows.reduce((s, r) => s + r.amount, 0);
     $('totals').innerHTML = `<b>${rows.length}</b> record${rows.length === 1 ? '' : 's'} · Total <b>${peso(total)}</b>`;
 
@@ -333,6 +343,137 @@
           <button class="btn-danger" onclick="removeRecord('${esc(r.id)}')">Delete</button>
         </td></tr>`;
     }).join('');
+  }
+
+  /* ───────── Export to Excel / CSV ─────────
+   * The same block is used by the Asset Recorder and the Static IP Registry pages.
+   * columns: [{ title, width, type: 'text' | 'number' | 'date' | 'peso', total?, value: record => ... }]
+   */
+  function saveFile(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function buildCsv(columns, records) {
+    const cell = (value, type) => {
+      let s = String(value == null ? '' : value);
+      // Text that starts like a formula would run when the file is opened in Excel.
+      if (type === 'text' && /^[=+\-@\t\r]./.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
+    return '\ufeff' + [columns.map(c => cell(c.title)), ...records.map(r => columns.map(c => cell(c.value(r), c.type || 'text')))]
+      .map(row => row.join(',')).join('\r\n');
+  }
+
+  function buildXlsx(sheetName, columns, records) {
+    const xml = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+      .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const letter = i => String.fromCharCode(65 + i);
+    const STYLE = { text: 2, number: 3, date: 4, peso: 5 };
+    const textCell = (ref, s, style) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xml(String(s).slice(0, 32767))}</t></is></c>`;
+    const cell = (ref, value, type) => {
+      if (value == null || value === '') return `<c r="${ref}" s="${STYLE[type]}"/>`;
+      if (type === 'date') {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+        return m ? `<c r="${ref}" s="4"><v>${Date.UTC(+m[1], m[2] - 1, +m[3]) / 864e5 + 25569}</v></c>` : textCell(ref, value, 2);
+      }
+      if (type !== 'text' && isFinite(value)) return `<c r="${ref}" s="${STYLE[type]}"><v>${Number(value)}</v></c>`;
+      return textCell(ref, value, 2);
+    };
+    const last = records.length + 1, end = letter(columns.length - 1);
+    let rows = '<row r="1" ht="24" customHeight="1">' + columns.map((c, i) => textCell(letter(i) + 1, c.title, 1)).join('') + '</row>';
+    records.forEach((rec, n) => {
+      rows += `<row r="${n + 2}">` + columns.map((c, i) => cell(letter(i) + (n + 2), c.value(rec), c.type || 'text')).join('') + '</row>';
+    });
+    if (columns.some(c => c.total)) {
+      rows += `<row r="${last + 1}">` + columns.map((c, i) => {
+        const ref = letter(i) + (last + 1);
+        if (!c.total) return i ? `<c r="${ref}" s="6"/>` : textCell(ref, 'TOTAL', 6);
+        const sum = Math.round(records.reduce((t, r) => t + Number(c.value(r) || 0), 0) * 100) / 100;
+        return `<c r="${ref}" s="${c.type === 'peso' ? 7 : 6}"><f>SUBTOTAL(109,${letter(i)}2:${letter(i)}${last})</f><v>${sum}</v></c>`;
+      }).join('') + '</row>';
+    }
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const pkg = 'http://schemas.openxmlformats.org/package/2006/';
+    const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+    const border = '<border><left/><right/><top/><bottom/><diagonal/></border>';
+    const xf = (num, font, fill, bord, align) => `<xf numFmtId="${num}" fontId="${font}" fillId="${fill}" borderId="${bord}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"${align || ''}/></xf>`;
+    return zipFiles({
+      '[Content_Types].xml': head + `<Types xmlns="${pkg}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${mime}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${mime}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${mime}styles+xml"/></Types>`,
+      '_rels/.rels': head + `<Relationships xmlns="${pkg}relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+      'xl/workbook.xml': head + `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="${xml(sheetName)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${xml(sheetName)}'!$A$1:$${end}$${last}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">'${xml(sheetName)}'!$1:$1</definedName></definedNames></workbook>`,
+      'xl/_rels/workbook.xml.rels': head + `<Relationships xmlns="${pkg}relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+      'xl/styles.xml': head + `<styleSheet xmlns="${main}"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="&quot;₱&quot;#,##0.00"/></numFmts>` +
+        '<fonts count="3"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts>' +
+        '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF22523C"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF5F1"/></patternFill></fill></fills>' +
+        `<borders count="2">${border}<border><left/><right/><top style="thin"><color rgb="FF22523C"/></top><bottom/><diagonal/></border></borders>` +
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">' +
+        xf(0, 0, 0, 0) + xf(49, 1, 2, 0) + xf(49, 0, 0, 0, ' wrapText="1"') + xf(3, 0, 0, 0) + xf(164, 0, 0, 0, ' horizontal="left"') + xf(165, 0, 0, 0) + xf(3, 2, 3, 1) + xf(165, 2, 3, 1) +
+        '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      'xl/worksheets/sheet1.xml': head + `<worksheet xmlns="${main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` +
+        columns.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width}" customWidth="1"/>`).join('') +
+        `</cols><sheetData>${rows}</sheetData><autoFilter ref="A1:${end}${last}"/><pageSetup orientation="landscape" fitToHeight="0"/></worksheet>`
+    });
+  }
+
+  /** Packs text files into an uncompressed .zip, which is what an .xlsx file is. */
+  function zipFiles(files) {
+    const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+    const crc32 = b => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const record = parts => { // [[size in bytes, value], ...], little-endian
+      const view = new DataView(new ArrayBuffer(parts.reduce((t, p) => t + p[0], 0))); let at = 0;
+      parts.forEach(([size, value]) => { size === 2 ? view.setUint16(at, value, true) : view.setUint32(at, value, true); at += size; });
+      return new Uint8Array(view.buffer);
+    };
+    const now = new Date();
+    const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+    const day = (now.getFullYear() - 1980) << 9 | (now.getMonth() + 1) << 5 | now.getDate();
+    const body = [], index = []; let offset = 0, indexSize = 0, count = 0;
+    Object.keys(files).forEach(path => {
+      const name = new TextEncoder().encode(path), data = new TextEncoder().encode(files[path]);
+      const info = [[2, 20], [2, 0x800], [2, 0], [2, time], [2, day], [4, crc32(data)], [4, data.length], [4, data.length], [2, name.length], [2, 0]];
+      const local = record([[4, 0x04034b50], ...info]);
+      const entry = record([[4, 0x02014b50], [2, 20], ...info, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]);
+      body.push(local, name, data); index.push(entry, name);
+      offset += local.length + name.length + data.length; indexSize += entry.length + name.length; count++;
+    });
+    const parts = [...body, ...index, record([[4, 0x06054b50], [2, 0], [2, 0], [2, count], [2, count], [4, indexSize], [4, offset], [2, 0]])];
+    const out = new Uint8Array(parts.reduce((t, p) => t + p.length, 0)); let at = 0;
+    parts.forEach(p => { out.set(p, at); at += p.length; });
+    return out;
+  }
+
+  function exportRecords(kind, baseName, sheetName, columns, records) {
+    if (!records.length) { toast('There are no records to export.', 'err'); return; }
+    if (kind === 'xlsx') saveFile(baseName + '.xlsx', buildXlsx(sheetName, columns, records), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    else saveFile(baseName + '.csv', buildCsv(columns, records), 'text/csv;charset=utf-8');
+    toast(records.length + ' record' + (records.length === 1 ? '' : 's') + ' exported to ' + (kind === 'xlsx' ? 'Excel' : 'CSV') + '.');
+  }
+  /* ───────── End of export ───────── */
+
+  const EXPORT_COLUMNS = [
+    { title: 'Record ID', width: 15, value: r => r.id },
+    { title: 'Date Purchased', width: 15, type: 'date', value: r => r.date },
+    { title: 'Store Name', width: 26, value: r => r.store },
+    { title: 'Check #', width: 16, value: r => r.check },
+    { title: 'Sales Invoice #', width: 17, value: r => r.si },
+    { title: 'Description', width: 46, value: r => r.description },
+    { title: 'Quantity', width: 11, type: 'number', value: r => r.quantity },
+    { title: 'Amount', width: 16, type: 'peso', total: true, value: r => r.amount },
+    { title: 'Destination', width: 28, value: r => r.destination },
+    { title: 'Remarks', width: 26, value: r => r.remarks },
+    { title: 'Spread Sheet', width: 22, value: r => r.spread },
+    { title: 'CR #1', width: 13, value: r => r.cr1 },
+    { title: 'CR #2', width: 13, value: r => r.cr2 }
+  ];
+  function exportAssets(kind) {
+    const year = $('filterYear').value;
+    const name = 'FEBIAS-Asset-Purchases' + (year ? '-' + year : '') + '_as-of-' + (state.data ? state.data.today : '');
+    exportRecords(kind, name, 'Asset Purchases', EXPORT_COLUMNS, filteredRecords());
   }
 
   function formData() {
@@ -430,6 +571,8 @@
   REQUIRED.forEach(f => $(f).addEventListener('input', () => $(f).classList.remove('invalid')));
   $('filterYear').onchange = renderTable;
   $('search').oninput = renderTable;
+  $('exportXlsxBtn').onclick = () => exportAssets('xlsx');
+  $('exportCsvBtn').onclick = () => exportAssets('csv');
 
   $('closeYearBtn').onclick = async () => {
     const year = Number($('closeYearSel').value); if (!year) return;

@@ -16,7 +16,8 @@ const app = express();
 const publicDir = path.join(__dirname, 'public');
 const SESSION_HOURS = 12;
 const allowedActions = new Set(['getInitialData', 'saveAssignment', 'deleteAssignment', 'getSpreadsheetUrl']);
-const missing = ['APPS_SCRIPT_URL', 'API_KEY', 'APP_PASSWORD', 'SESSION_SECRET'].filter(key => !process.env[key]);
+const missing = ['APPS_SCRIPT_URL', 'API_KEY', 'APP_PASSWORD'].filter(key => !process.env[key]);
+// SESSION_SECRET is optional. Without it, login cookies are signed with a value derived from the password and API key.
 const sessionSecret = SESSION_SECRET || crypto.createHash('sha256').update('febias-it:' + APP_PASSWORD + ':' + API_KEY).digest('hex');
 const loginAttempts = new Map();
 

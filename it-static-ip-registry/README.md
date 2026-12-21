@@ -50,7 +50,7 @@ Browser → Render (password login) → Apps Script API (secret key) → Google 
 | `APPS_SCRIPT_URL` | The second deployment's URL, ending in `/exec` |
 | `API_KEY` | The key from step 2 |
 | `APP_PASSWORD` | The password IT staff will use |
-| `SESSION_SECRET` | A long random value |
+| `SESSION_SECRET` | Optional. A long random value for signing login cookies |
 
 ## Security
 

@@ -491,6 +491,27 @@ function appendRow_(sh, row) {
   return rowNum;
 }
 
+/**
+ * Keeps a year tab in the same order as the web app (Date Purchased, then Record ID), so a
+ * back-dated record sits beside the others from that date instead of at the bottom.
+ * The record is already saved at this point, so a sorting problem is logged and never fails the save.
+ */
+function sortYearSheet_(sh) {
+  try {
+    const last = sh.getLastRow();
+    if (last < 3) return;
+    // Rows without a Record ID (notes, totals, unfinished imports) must stay where they are.
+    const ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    if (ids.some(r => !ID_RE.test(String(r[0])))) return;
+    sh.getRange(2, 1, last - 1, NCOLS).sort([
+      { column: COL.DATE + 1, ascending: true },
+      { column: COL.ID + 1, ascending: true }
+    ]);
+  } catch (err) {
+    console.warn('[sort] ' + sh.getName() + ' was not sorted: ' + (err && err.message ? err.message : err));
+  }
+}
+
 function nextId_(year, rows) {
   const prefix = CONFIG.ID_PREFIX + '-' + year + '-';
   let max = 0;
@@ -570,7 +591,9 @@ function submitRecord(data, force) {
       if (dup.length) return { duplicate: true, matches: dup };
     }
     const id = nextId_(year, rows);
-    appendRow_(yearSheet_(year, true), toRow_(id, v));
+    const sheet = yearSheet_(year, true);
+    appendRow_(sheet, toRow_(id, v));
+    sortYearSheet_(sheet);
     return { ok: true, id: id };
   });
 }
@@ -592,10 +615,13 @@ function updateRecord(id, data, force) {
       const range = hit.sheet.getRange(hit.rowNum, 1, 1, NCOLS);
       formatRows_(range);
       range.setValues([toRow_(id, v)]); // keeps the original Record ID
+      sortYearSheet_(hit.sheet);
     } else {
       // Date moved to another year: move the row to that year's tab (Record ID stays the same)
-      appendRow_(yearSheet_(newYear, true), toRow_(id, v));
+      const target = yearSheet_(newYear, true);
+      appendRow_(target, toRow_(id, v));
       hit.sheet.deleteRow(hit.rowNum);
+      sortYearSheet_(target);
     }
     return { ok: true, id: id };
   });

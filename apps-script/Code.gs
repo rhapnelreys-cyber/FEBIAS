@@ -491,11 +491,8 @@ function appendRow_(sh, row) {
   return rowNum;
 }
 
-/**
- * Keeps a year tab in the same order as the web app (Date Purchased, then Record ID), so a
- * back-dated record sits beside the others from that date instead of at the bottom.
- * The record is already saved at this point, so a sorting problem is logged and never fails the save.
- */
+// Keeps a year tab in the same order as the web app: Date Purchased, then Record ID.
+// The record is already saved at this point, so a sorting problem is only logged.
 function sortYearSheet_(sh) {
   try {
     const last = sh.getLastRow();
@@ -503,10 +500,7 @@ function sortYearSheet_(sh) {
     // Rows without a Record ID (notes, totals, unfinished imports) must stay where they are.
     const ids = sh.getRange(2, 1, last - 1, 1).getValues();
     if (ids.some(r => !ID_RE.test(String(r[0])))) return;
-    sh.getRange(2, 1, last - 1, NCOLS).sort([
-      { column: COL.DATE + 1, ascending: true },
-      { column: COL.ID + 1, ascending: true }
-    ]);
+    sh.getRange(2, 1, last - 1, NCOLS).sort([{ column: COL.DATE + 1, ascending: true }, { column: COL.ID + 1, ascending: true }]);
   } catch (err) {
     console.warn('[sort] ' + sh.getName() + ' was not sorted: ' + (err && err.message ? err.message : err));
   }
@@ -591,9 +585,8 @@ function submitRecord(data, force) {
       if (dup.length) return { duplicate: true, matches: dup };
     }
     const id = nextId_(year, rows);
-    const sheet = yearSheet_(year, true);
-    appendRow_(sheet, toRow_(id, v));
-    sortYearSheet_(sheet);
+    appendRow_(yearSheet_(year, true), toRow_(id, v));
+    sortYearSheet_(yearSheet_(year, true));
     return { ok: true, id: id };
   });
 }
@@ -618,10 +611,9 @@ function updateRecord(id, data, force) {
       sortYearSheet_(hit.sheet);
     } else {
       // Date moved to another year: move the row to that year's tab (Record ID stays the same)
-      const target = yearSheet_(newYear, true);
-      appendRow_(target, toRow_(id, v));
+      appendRow_(yearSheet_(newYear, true), toRow_(id, v));
       hit.sheet.deleteRow(hit.rowNum);
-      sortYearSheet_(target);
+      sortYearSheet_(yearSheet_(newYear, true));
     }
     return { ok: true, id: id };
   });
